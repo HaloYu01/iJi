@@ -21,7 +21,10 @@ $root = Split-Path -Parent $PSScriptRoot
 $java = Join-Path $env:JAVA_HOME 'bin\java.exe'
 if (-not (Test-Path $java)) { throw "java not found: $java (set JAVA_HOME first)" }
 
-$base = Join-Path $env:USERPROFILE '.gradle\caches\modules-2\files-2.1'
+# Honor GRADLE_USER_HOME when set (this machine points it at E:\gradle-home);
+# fall back to the default .gradle under USERPROFILE.
+$gradleHome = if ($env:GRADLE_USER_HOME) { $env:GRADLE_USER_HOME } else { Join-Path $env:USERPROFILE '.gradle' }
+$base = Join-Path $gradleHome 'caches\modules-2\files-2.1'
 function Find-Jar([string]$relativeDir, [string]$filter) {
     $hit = Get-ChildItem (Join-Path $base $relativeDir) -Recurse -File -Filter $filter -ErrorAction SilentlyContinue |
         Where-Object { $_.Name -notmatch 'sources|javadoc' } |

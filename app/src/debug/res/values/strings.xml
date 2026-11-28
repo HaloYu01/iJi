@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 仅 debug 变体：桌面名与正式版区分开；包名隔离由 build.gradle.kts 的 applicationIdSuffix 完成 -->
+<resources>
+    <string name="app_name">i记·测试</string>
+</resources>

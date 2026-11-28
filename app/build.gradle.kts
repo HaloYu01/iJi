@@ -64,6 +64,13 @@ android {
             )
             if (hasReleaseSigning) signingConfig = signingConfigs.getByName("release")
         }
+        debug {
+            // 双版本隔离：debug 以 com.haloyu.iji.debug 独立包名安装，可与正式版并存，
+            // 数据、账号、系统授权互不影响；manifest 的 ${applicationId} 与代码里的
+            // context.packageName 自动跟随。不加 versionNameSuffix，否则 changelogOf()
+            // 按 versionName 匹配更新日志会落空（见 AboutData.kt）。
+            applicationIdSuffix = ".debug"
+        }
     }
 
     // ABI 分包只给 release：ML Kit OCR 的 .so 有 4 个 ABI 共 39 MB，真机只加载当前 ABI，

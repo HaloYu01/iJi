@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- manifest 占位符只对 AndroidManifest.xml 生效，res/xml 里的 ${applicationId} 不替换，
+     所以 targetPackage 必须写死包名；debug 变体在 src/debug/res/xml/shortcuts.xml 放了
+     指向 .debug 包名的同构副本，两处改快捷方式要同步。 -->
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- 长按桌面图标：直接进自动记账首页（磁贴/音量键之外最省事的入口） -->
     <shortcut
