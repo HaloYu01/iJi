@@ -29,6 +29,7 @@ suspend fun writeTransaction(
         reverse = false,
         transferToAccount = tx.transferToAccount,
         splits = tx.splits,
+        refundedCents = tx.refundedCents,
     ).forEach { (name, delta) -> accounts.adjustBalance(name, delta) }
     // 预算实时检查：只有「支出且计入预算」会推高预算进度
     if (tx.type == TransactionType.EXPENSE && !tx.excludeFromBudget) {

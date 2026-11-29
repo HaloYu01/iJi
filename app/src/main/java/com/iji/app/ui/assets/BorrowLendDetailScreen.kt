@@ -91,7 +91,7 @@ fun BorrowLendDetailScreen(
                     draft.merchant, draft.counterparty, draft.counterpartyContact, draft.counterpartyOrg,
                     draft.reimburseState, draft.reconciled,
                     ledgerId = draft.ledgerId, transferToAccount = draft.transferToAccount,
-                    splits = draft.splits, refundOfId = draft.refundOfId,
+                    splits = draft.splits,
                     minuteOfDay = draft.minuteOfDay,
                 )
             }

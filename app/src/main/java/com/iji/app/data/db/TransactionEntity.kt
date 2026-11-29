@@ -42,7 +42,13 @@ data class TransactionEntity(
      * 用 JSON 而非逗号分隔：账户名是用户可编辑的自由文本，可能含逗号。
      */
     val splits: String = "",
-    /** 退款所关联的原消费账单 id（0 = 无关联）；仅用于溯源展示，不参与金额聚合 */
+    /**
+     * 已退金额（分，正数）；退款不再单独记账，直接挂在原支出账单上，
+     * 统计 / 预算 / 余额一律按 `amountCents - refundedCents` 的净额算。
+     */
+    @ColumnInfo(defaultValue = "0")
+    val refundedCents: Long = 0L,
+    /** 已废弃：旧「退款单 → 原账单」关联（v26 起退款改为挂在原账单上）。仅存档，不再读写 */
     val refundOfId: Long = 0L,
     /**
      * 当天的第几分钟（0..1439）；**-1 = 未指定时间**，只精确到「天」。
@@ -53,4 +59,10 @@ data class TransactionEntity(
      */
     @ColumnInfo(defaultValue = "-1")
     val minuteOfDay: Int = -1,
+    /** 记录方式（RecordSource.name）；老数据一律按手记 */
+    @ColumnInfo(defaultValue = "MANUAL")
+    val recordSource: String = "MANUAL",
+    /** 关联账单 id（逗号分隔；id 是时间戳，不含逗号） */
+    @ColumnInfo(defaultValue = "")
+    val relatedIds: String = "",
 )

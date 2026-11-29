@@ -33,6 +33,8 @@ data class BillDraft(
      * 之前商户被并进 note，落库后 Transaction.merchant 为空，历史分类无从查起。
      */
     val merchant: String = "",
+    /** 转账的转入账户；空串不能落库（只会扣转出方，账不平） */
+    val transferToAccount: String = "",
 )
 
 /**
@@ -409,26 +411,4 @@ fun markDuplicates(drafts: List<BillDraft>, existing: List<Transaction>): List<B
             draft
         }
     }
-}
-
-/**
- * 视觉模型单笔结果 → 导入预览草稿。
- * 分类名对不上用户真实分类表时落该类型的「其他」（[CategoryDefaults.fallbackId]），改分类在预览页做。
- */
-fun AiBookkeepingService.BillResult.toImportDraft(today: LocalDate = LocalDate.now()): BillDraft {
-    val type = when (type) {
-        "income" -> TransactionType.INCOME
-        "transfer" -> TransactionType.TRANSFER
-        else -> TransactionType.EXPENSE
-    }
-    val catalog = if (type == TransactionType.INCOME) CategoryCatalog.incomes else CategoryCatalog.expenses
-    return BillDraft(
-        type = type,
-        categoryId = catalog.firstOrNull { it.name == categoryHint.trim() }?.id
-            ?: CategoryDefaults.fallbackId(type),
-        amountCents = amountCents,
-        note = note,
-        account = accountHint,
-        date = today,
-    )
 }

@@ -14,8 +14,6 @@ import java.time.LocalDate
 class HomeViewModel(private val app: MainViewModel) : ViewModel() {
     /** 首页唯一数据源：列表、汇总金额、「是否已加载」在同一个状态里同帧发布 */
     val monthUiState = app.monthUiState
-    /** 退款索引：与记一笔面板共享同一份计算，不在组合期重复遍历全量账单 */
-    val refundView = app.refundView
     val selectedMonth = app.selectedMonth
     val currentLedger = app.currentLedger
     val monthlyBudgetCents = app.monthlyBudgetCents
@@ -25,7 +23,7 @@ class HomeViewModel(private val app: MainViewModel) : ViewModel() {
 
     /** 账本实体快照（含币种）：切账本时用它标出「这本账用的是别的币种」 */
     val ledgerInfos = app.ledgerInfos
-    /** 当前账本全量账单（跨月）：退款溯源需要按 id 反查原账单，不能只用本月汇总 */
+    /** 当前账本全量账单（跨月）：「全部时间」范围与多选汇总要用，不能只用本月汇总 */
     val transactions = app.transactions
 
     /** 读库失败原因（null = 正常） */
@@ -59,6 +57,9 @@ class HomeViewModel(private val app: MainViewModel) : ViewModel() {
     )
 
     fun deleteTransaction(tx: Transaction) = app.deleteTransaction(tx)
+
+    /** 标注 / 撤销退款（直接写在本账单上，余额联动在 MainViewModel 里做） */
+    fun setRefundedCents(tx: Transaction, refundedCents: Long) = app.setRefundedCents(tx, refundedCents)
 
     /** 多选批量删除（含余额回滚） */
     fun deleteBillsByIds(ids: Collection<Long>, onResult: (DeleteBillsOutcome) -> Unit) =
@@ -95,7 +96,6 @@ class HomeViewModel(private val app: MainViewModel) : ViewModel() {
         ledgerId: String? = null,
         transferToAccount: String = "",
         splits: List<com.iji.app.data.model.PaymentSplit> = emptyList(),
-        refundOfId: Long = 0L,
         /** 当天的第几分钟；null = 沿用原账单的值 */
         minuteOfDay: Int? = null,
     ) = app.updateTransaction(
@@ -103,6 +103,6 @@ class HomeViewModel(private val app: MainViewModel) : ViewModel() {
         excludeFromStats, excludeFromBudget, reimburse, discountCents, attachments,
         merchant, counterparty, counterpartyContact, counterpartyOrg, reimburseState, reconciled,
         ledgerId = ledgerId, transferToAccount = transferToAccount, splits = splits,
-        refundOfId = refundOfId, minuteOfDay = minuteOfDay,
+        minuteOfDay = minuteOfDay,
     )
 }

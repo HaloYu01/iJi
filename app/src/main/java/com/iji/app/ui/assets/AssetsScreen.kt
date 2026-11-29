@@ -47,7 +47,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import com.iji.app.ui.components.ContentState
 import com.iji.app.ui.components.IjiDialog
-import com.iji.app.ui.components.IjiDangerTextAction
+import com.iji.app.ui.components.IjiInlineIconAction
 import com.iji.app.ui.components.IjiTextAction
 import com.iji.app.ui.components.StateView
 import com.iji.app.ui.components.menu.LiquidGlassDropdownMenu
@@ -115,6 +115,7 @@ import com.iji.app.ui.theme.IjiIconSize
 import com.iji.app.ui.theme.IjiTheme
 import com.iji.app.ui.theme.TextSecondary
 import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.extended.Close
 import top.yukonga.miuix.kmp.icon.extended.Add
 import com.iji.app.ui.util.sharedMainViewModel
 
@@ -1110,12 +1111,7 @@ private fun HiddenAccountRow(
             style = MaterialTheme.typography.bodyMedium,
         )
         Spacer(Modifier.width(6.dp))
-        IjiDangerTextAction(
-            text = "删除",
-            onClick = onDelete,
-            compact = true,
-            style = MaterialTheme.typography.bodyMedium,
-        )
+        IjiInlineIconAction(MiuixIcons.Close, "删除", onClick = onDelete)
     }
 }
 

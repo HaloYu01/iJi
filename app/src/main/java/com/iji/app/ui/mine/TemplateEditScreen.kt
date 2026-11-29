@@ -50,26 +50,31 @@ import com.iji.app.data.repository.TemplateRepository
 import com.iji.app.data.repository.TransactionTemplate
 import com.iji.app.ui.components.AccountIconImage
 import com.iji.app.ui.components.CategoryIconImage
-import com.iji.app.ui.components.IjiDangerTextAction
 import com.iji.app.ui.components.IjiDialog
 import com.iji.app.ui.components.IjiFormCard
 import com.iji.app.ui.components.IjiFormDivider
+import com.iji.app.ui.components.IjiInlineIconAction
+import com.iji.app.ui.components.ijiIconFocusRing
 import com.iji.app.ui.components.IjiSwitchRow
 import com.iji.app.ui.components.IjiTextAction
 import com.iji.app.ui.components.LocalSnackbarController
 import com.iji.app.ui.components.formatMoney
 import com.iji.app.ui.components.ijiTopBarContentPadding
-import com.iji.app.ui.theme.DividerGray
 import com.iji.app.ui.theme.IjiIconSize
 import com.iji.app.ui.theme.IncomeGreen
 import com.iji.app.ui.theme.LocalDimens
 import com.iji.app.ui.theme.MiuixPrimary
 import com.iji.app.ui.theme.Radius
 import com.iji.app.ui.theme.TextSecondary
+import com.iji.app.ui.theme.minTouchTarget
+import com.iji.app.ui.util.ijiFormFillColor
 import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.ChevronForward
+import top.yukonga.miuix.kmp.icon.extended.Close
+import top.yukonga.miuix.kmp.icon.extended.Ok
 import com.iji.app.ui.util.sharedMainViewModel
 
 /**
@@ -156,7 +161,17 @@ fun TemplateEditScreen(templateId: String, onBack: () -> Unit) {
         title = if (editId == null) "新建模板" else "编辑模板",
         onBack = onBack,
         endAction = {
-            IjiTextAction(text = "保存", onClick = { save() }, compact = true)
+            IconButton(
+                onClick = { save() },
+                modifier = Modifier.minTouchTarget().ijiIconFocusRing(),
+            ) {
+                Icon(
+                    MiuixIcons.Ok,
+                    contentDescription = "保存",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(IjiIconSize.Action),
+                )
+            }
         },
     ) {
         val d = draft
@@ -264,11 +279,7 @@ fun TemplateEditScreen(templateId: String, onBack: () -> Unit) {
                                     color = TextSecondary,
                                 )
                             }
-                            IjiDangerTextAction(
-                                text = "删除",
-                                compact = true,
-                                onClick = { showDelete = true },
-                            )
+                            IjiInlineIconAction(MiuixIcons.Close, "删除", onClick = { showDelete = true })
                         }
                     }
                 }
@@ -798,7 +809,7 @@ private fun TypeChip(
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(Radius.pill))
-            .background(if (selected) MiuixPrimary else DividerGray)
+            .background(if (selected) MiuixPrimary else ijiFormFillColor())
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,

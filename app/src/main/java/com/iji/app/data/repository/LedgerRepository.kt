@@ -34,8 +34,7 @@ class LedgerRepository(private val dao: LedgerDao?) {
         val d = dao ?: return
         if (d.count() == 0) {
             defaultLedgers().forEachIndexed { index, name ->
-                // Ids.next() 严格单调递增：同一毫秒内插入多个账本也不会撞 createdAt，
-                // 种子账本因此保持「默认账本 → 旅行 → 工作」的既定顺序。
+                // Ids.next() 严格单调递增：首启只有一个种子账本，后续由用户自行添加
                 d.insert(LedgerEntity(name, sortOrder = index, createdAt = Ids.next()))
             }
         }
@@ -142,6 +141,6 @@ class LedgerRepository(private val dao: LedgerDao?) {
         return d.mergeInto(from, to)
     }
 
-    /** 默认账本：与首页设计稿一致 */
-    private fun defaultLedgers(): List<String> = listOf("默认账本", "旅行", "工作")
+    /** 首启只建默认账本，其余由用户自行创建 */
+    private fun defaultLedgers(): List<String> = listOf("默认账本")
 }

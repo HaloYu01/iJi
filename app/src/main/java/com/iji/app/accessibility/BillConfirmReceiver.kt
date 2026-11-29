@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.widget.Toast
 import com.iji.app.budget.NotificationHelper
+import com.iji.app.data.model.RecordSource
 import com.iji.app.data.repository.LedgerSelection
 import com.iji.app.data.repository.QuickBillWriter
 import kotlinx.coroutines.CoroutineScope
@@ -46,12 +47,13 @@ class BillConfirmReceiver : BroadcastReceiver() {
             toast(context, "没有待确认的识别结果")
             return
         }
-        // 记账偏好里指定了账本就用它，否则跟随当前账本（与悬浮窗 / 导入页同一口径）
+        // 草稿来自半自动识屏，用半自动那套账本；否则全自动改账本会波及截屏确认
         val ledgerId = AutoBookkeepingPrefs.effectiveLedger(
-            setting = AutoBookkeepingPrefs.ledger(context),
+            setting = AutoBookkeepingPrefs.ledger(context, auto = false),
             current = LedgerSelection.current.value,
         )
-        val ok = QuickBillWriter.addDrafts(drafts, ledgerId)
+        // 草稿走的是半自动识屏链路，记录方式按半自动记
+        val ok = QuickBillWriter.addDrafts(drafts, ledgerId, RecordSource.SEMI_AUTO)
         // 写完立即清空：回应用打开导入页时不能再把这些笔当「待核对」重复导入
         ScreenCaptureFlow.consume()
         if (ok <= 0) toast(context, "记账失败，请进应用重试")

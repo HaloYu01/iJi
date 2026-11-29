@@ -1,6 +1,7 @@
 package com.iji.app.ui.stats
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,6 +33,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.iji.app.MainViewModel
 import com.iji.app.data.model.Transaction
+import com.iji.app.data.model.netCents
 import com.iji.app.data.model.TransactionType
 import com.iji.app.data.repository.CategoryCatalog
 import com.iji.app.ui.components.ContentState
@@ -63,6 +65,7 @@ fun CategoryBillsScreen(
     start: LocalDate,
     end: LocalDate,
     onBack: () -> Unit,
+    onNavigateBillDetail: (Long) -> Unit = {},
     app: MainViewModel = sharedMainViewModel(),
 ) {
     val allTransactions by app.transactions.collectAsStateWithLifecycle()
@@ -75,7 +78,7 @@ fun CategoryBillsScreen(
             }
             .sortedWith(compareByDescending<Transaction> { it.date }.thenByDescending { it.id })
     }
-    val netCents = rows.sumOf { it.amountCents }
+    val netCents = rows.sumOf { it.netCents }
     val category = CategoryCatalog.of(categoryId)
 
     MineSubPage(title = category.name, onBack = onBack) {
@@ -102,7 +105,11 @@ fun CategoryBillsScreen(
                 item { StateView(state = ContentState.Empty("该分类本期暂无账单")) }
             } else {
                 items(rows, key = { it.id }) { transaction ->
-                    BillRow(transaction, category.name)
+                    BillRow(
+                        transaction = transaction,
+                        categoryName = category.name,
+                        onClick = { onNavigateBillDetail(transaction.id) },
+                    )
                 }
             }
         }
@@ -165,9 +172,11 @@ private fun SummaryCard(
 }
 
 @Composable
-private fun BillRow(transaction: Transaction, categoryName: String) {
+private fun BillRow(transaction: Transaction, categoryName: String, onClick: () -> Unit) {
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
         cornerRadius = Radius.lg,
         colors = CardDefaults.defaultColors(MaterialTheme.colorScheme.surface),
     ) {

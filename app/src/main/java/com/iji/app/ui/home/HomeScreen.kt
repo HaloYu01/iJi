@@ -119,9 +119,8 @@ import com.iji.app.DaySummary
 import com.iji.app.MainViewModel
 import com.iji.app.data.model.BudgetAlertLevel
 import com.iji.app.data.model.BudgetProgress
-import com.iji.app.data.model.Currency
-import com.iji.app.data.model.CurrencyDisplay
 import com.iji.app.data.model.Transaction
+import com.iji.app.data.model.netCents
 import com.iji.app.data.model.TransactionType
 import com.iji.app.data.repository.CategoryCatalog
 import com.iji.app.ui.components.formatMoney
@@ -135,9 +134,6 @@ import com.iji.app.ui.theme.MiuixPrimary
 import com.iji.app.ui.theme.minTouchTarget
 import com.iji.app.ui.theme.AppleRed
 import com.iji.app.ui.theme.ApplePurple
-import com.iji.app.ui.theme.AppleSeparator
-import com.iji.app.ui.theme.AppleSecondaryBackground
-import com.iji.app.ui.theme.DividerGray
 import com.iji.app.ui.theme.AppleTertiaryBackground
 import com.iji.app.ui.theme.TextSecondary
 import androidx.compose.ui.geometry.Offset
@@ -148,7 +144,6 @@ import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import com.iji.app.DeleteBillsOutcome
-import com.iji.app.ui.components.BillDetailDialog
 import com.iji.app.ui.components.LocalSnackbarController
 import com.iji.app.ui.util.saveToDownloads
 import java.time.LocalDate
@@ -164,7 +159,8 @@ import top.yukonga.miuix.kmp.icon.extended.Contacts
 import top.yukonga.miuix.kmp.icon.extended.ExpandLess
 import top.yukonga.miuix.kmp.icon.extended.ExpandMore
 import top.yukonga.miuix.kmp.icon.extended.ListView
-import top.yukonga.miuix.kmp.icon.extended.Notes
+import top.yukonga.miuix.kmp.icon.extended.Backup
+import top.yukonga.miuix.kmp.icon.extended.Reset
 import top.yukonga.miuix.kmp.icon.extended.Search
 import top.yukonga.miuix.kmp.icon.extended.Tune
 import top.yukonga.miuix.kmp.basic.Card
@@ -182,6 +178,10 @@ fun HomeScreen(
     onNavigateMine: () -> Unit = {},
     /** 账本管理：主页账本下拉菜单末尾的入口 */
     onNavigateLedgerManage: () -> Unit = {},
+    /** 点一笔账单 → 打开账单详情页（看与改都在那一页） */
+    onNavigateBillDetail: (Long) -> Unit = {},
+    /** 侧滑「编辑」：同样进详情页，但直接展开编辑面板 */
+    onEditBillDetail: (Long) -> Unit = {},
     app: MainViewModel = sharedMainViewModel(),
     viewModel: HomeViewModel = viewModel(
         factory = object : ViewModelProvider.Factory {
@@ -237,11 +237,8 @@ fun HomeScreen(
     val menuHostOrigin = remember { mutableStateOf(Offset.Zero) }
     val ledgerMenuFraction = remember { Animatable(0f) }
     var pendingDelete by remember { mutableStateOf<Transaction?>(null) }
-    var editTx by remember { mutableStateOf<Transaction?>(null) }
-    // 点行先看只读详情，编辑由详情里的按钮触发（避免手滑直接进编辑面板）
-    var detailTx by remember { mutableStateOf<Transaction?>(null) }
-    // 「记退款」入口选中的原账单；非 null 时打开退款面板
-    var refundSource by remember { mutableStateOf<Transaction?>(null) }
+    // 「退款」入口选中的账单；非 null 时打开退款金额弹窗（直接标注在账单上）
+    var refundTarget by remember { mutableStateOf<Transaction?>(null) }
     // 附件查看器：账单 + 从第几张开始看
     var viewingAttachments by remember { mutableStateOf<Pair<Transaction, Int>?>(null) }
     // 报销列筛选：仅看标记报销的账单（列表内容的一部分，随 Navigation 状态保存）
@@ -269,30 +266,8 @@ fun HomeScreen(
     // 点击「编辑/复制/删除」胶囊按钮时置位，阻止容器级 detectTapGestures 把已开卡片回弹关闭
     val suppressCardClose = remember { mutableStateOf(false) }
 
-    // ── 退款溯源 ──
-    // 用**全量**账单而非本月汇总：退款可能落在别的月份，原账单也可能不在本月，
-    // 只看本月会让跨月退款的关联凭空消失。索引由 ViewModel 在 Default 线程算一次。
+    // 列表底表用**全量**账单：范围切「全部时间」时按天分组要跨月
     val allTx by viewModel.transactions.collectAsStateWithLifecycle()
-    val refundView by viewModel.refundView.collectAsStateWithLifecycle()
-    val txById = refundView.byId
-    /** 原账单 id → 已退金额（分，正数，可能由多笔退款累加） */
-    val refundedBySource = refundView.refundedBySource
-
-    /** 账单行下方的退款说明；无关账单为空串 */
-    fun refundNoteOf(tx: Transaction): String = when {
-        // 退款行：反查它退的是哪一笔
-        tx.refundOfId != 0L -> txById[tx.refundOfId]?.let { src ->
-            val name = runCatching { CategoryCatalog.of(src.categoryId).name }
-                .getOrDefault(src.categoryId)
-            "退款自「$name ${formatMoney(src.amountCents)}」"
-        }.orEmpty()
-        // 原账单：显示已退与净成本
-        (refundedBySource[tx.id] ?: 0L) > 0L -> {
-            val refunded = refundedBySource.getValue(tx.id)
-            "已退 ${formatMoney(refunded)} · 净 ${formatMoney(tx.amountCents - refunded)}"
-        }
-        else -> ""
-    }
 
     /**
      * 列表数据源（两层缓存）：
@@ -307,15 +282,15 @@ fun HomeScreen(
                 .entries
                 .sortedByDescending { it.key }
                 .map { (date, txs) ->
-                    DaySummary(
-                        date = date,
-                        transactions = txs.sortedByDescending { it.id },
-                        expenseCents = txs
-                            .filter { it.type == TransactionType.EXPENSE && !it.excludeFromStats }
-                            .sumOf { it.amountCents },
-                        incomeCents = txs.filter { it.type == TransactionType.INCOME }.sumOf { it.amountCents },
-                    )
-                }
+                        DaySummary(
+                            date = date,
+                            transactions = txs.sortedByDescending { it.id },
+                            expenseCents = txs
+                                .filter { it.type == TransactionType.EXPENSE && !it.excludeFromStats }
+                                .sumOf { it.netCents },
+                            incomeCents = txs.filter { it.type == TransactionType.INCOME }.sumOf { it.amountCents },
+                        )
+                    }
         }
     }
     val filteredDays = remember(scopeDays, filter, reimburseOnly) {
@@ -331,7 +306,7 @@ fun HomeScreen(
                     // 与 monthUiState 同口径：剔除「不计入收支」，否则日头相加 ≠ 汇总卡
                     expenseCents = matched
                         .filter { it.type == TransactionType.EXPENSE && !it.excludeFromStats }
-                        .sumOf { it.amountCents },
+                        .sumOf { it.netCents },
                     incomeCents = matched.filter { it.type == TransactionType.INCOME }.sumOf { it.amountCents },
                 )
             }
@@ -364,7 +339,7 @@ fun HomeScreen(
         val today = LocalDate.now()
         days.firstOrNull { it.date == today }?.transactions
             ?.filter { it.type == TransactionType.EXPENSE && !it.excludeFromBudget }
-            ?.sumOf { it.amountCents } ?: 0L
+            ?.sumOf { it.netCents } ?: 0L
     }
     // 今日剩余 = 日均预算 − 今日支出；可为负（今日已超）
     val todayRemainingCents = if (dailyBudgetCents > 0L) dailyBudgetCents - todayExpenseCents else null
@@ -372,7 +347,7 @@ fun HomeScreen(
     // ── 多选派生数据 ──
     // 用 allTx 而不是当前筛选结果：筛选条件变化不该让已选中的账单"凭空消失"
     val selectedTxs by remember { derivedStateOf { allTx.filter { it.id in selectedIds } } }
-    val selectedExpenseCents = selectedTxs.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amountCents }
+    val selectedExpenseCents = selectedTxs.filter { it.type == TransactionType.EXPENSE }.sumOf { it.netCents }
     val selectedIncomeCents = selectedTxs.filter { it.type == TransactionType.INCOME }.sumOf { it.amountCents }
     val selectedTypes = selectedTxs.map { it.type }.toSet()
     // 全选只作用于当前可见列表
@@ -549,35 +524,11 @@ fun HomeScreen(
                 // 范围切到「全部时间」后月份不参与过滤：翻月箭头置灰，避免点了没反应
                 monthRelevant = filter.scope == SearchScope.MONTH,
                 // 「报销列」并入月份行右侧：原来单独占一行，纵向空间太浪费
-                // 顶栏的「返回本月」也挪到这里，翻月后才出现，与筛选胶囊并排同高
                 trailing = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (month != java.time.YearMonth.now()) {
-                            Row(
-                                modifier = Modifier
-                                    .heightIn(min = 44.dp)
-                                    .clip(CircleShape)
-                                    .background(AppleSecondaryBackground)
-                                    .clickable { viewModel.backToThisMonth() }
-                                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(
-                                    MiuixIcons.ChevronBackward,
-                                    contentDescription = null,
-                                    tint = TextSecondary,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text("返回本月", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                            }
-                            Spacer(Modifier.width(8.dp))
-                        }
-                        ReimburseChip(
-                            active = reimburseOnly,
-                            onClick = { reimburseOnly = !reimburseOnly },
-                        )
-                    }
+                    ReimburseChip(
+                        active = reimburseOnly,
+                        onClick = { reimburseOnly = !reimburseOnly },
+                    )
                 },
             )
         }
@@ -685,9 +636,13 @@ fun HomeScreen(
                     ) {
                         day.transactions.forEachIndexed { index, tx ->
                             if (index > 0) {
+                                // 从文字起点起画（14 卡内边距 + 40 图标 + 12 间距），左侧图标区留白：
+                                // 通栏线在密集列表里显得廉价，半截线保留行界功能又更轻。
+                                // outline 随明暗自适应；DividerGray 固定近白，暗色下刺眼
                                 HorizontalDivider(
+                                    modifier = Modifier.padding(start = 66.dp),
                                     thickness = 0.5.dp,
-                                    color = DividerGray.copy(alpha = 0.6f),
+                                    color = MaterialTheme.colorScheme.outline,
                                 )
                             }
                             TransactionCard(
@@ -709,9 +664,10 @@ fun HomeScreen(
                                     if (multiSelectMode) {
                                         toggleSelection(tx.id)
                                     } else {
-                                        detailTx = tx
+                                        onNavigateBillDetail(tx.id)
                                     }
                                 },
+                                onEdit = { onEditBillDetail(tx.id) },
                                 onLongClick = {
                                     // 长按进入多选：先清空残留，再选中当前这笔
                                     if (!multiSelectMode) {
@@ -722,13 +678,12 @@ fun HomeScreen(
                                     }
                                 },
                                 onDelete = { pendingDelete = tx },
-                                // 记退款：只对「正向支出」开放（退款自己、转账、收入都没有「再退一次」的语义）
+                                // 标注退款：只对「正向支出」开放（红字/转账/收入没有退款语义）
                                 onRefund = if (tx.type == TransactionType.EXPENSE && tx.amountCents > 0L) {
-                                    { refundSource = tx }
+                                    { refundTarget = tx }
                                 } else {
                                     null
                                 },
-                                refundNote = refundNoteOf(tx),
                                 // 附件：列表里只看得见缩略图，点开是大图查看器
                                 onOpenAttachments = if (tx.attachments.isNotEmpty()) {
                                     { index -> viewingAttachments = tx to index }
@@ -779,30 +734,44 @@ fun HomeScreen(
             largeTitleFontSize = 20.sp,
             scrollBehavior = scrollBehavior,
             startAction = { backdropAlpha, shadowAlpha ->
-                // 账本切换下拉（NexioSchedule LiquidGlassDropdownMenu；触发器在左缘，面板左对齐）。
-                // 占位槽只负责定位与点击，玻璃圆钮与面板由页面根的 overlay 层绘制（不占顶栏布局）。
-                // 收起态玻璃圆钮 = 本组件（采样 topBarBackdrop，页面内无自捕获先例）；
-                // 面板展开时在 popup 层从本占位位置长出（onGloballyPositioned 只做定位上报）
-                LiquidTopBarButton(
-                    // 账本切换用「本子」图标：Notes 语义就是账本，与搜索/我的同尺寸（Action 22dp）
-                    icon = MiuixIcons.Notes,
-                    contentDescription = "切换账本",
-                    iconSize = com.iji.app.ui.theme.IjiIconSize.Action,
-                    onClick = { ledgerMenuOpen = true },
-                    backdrop = topBarBackdrop,
-                    backdropAlpha = backdropAlpha,
-                    shadowAlpha = shadowAlpha,
-                    iconModifier = Modifier.graphicsLayer {
-                        // 一镜到底（NexioSchedule）：面板从本钮长出，图标随 fraction 向面板
-                        // 内部（右下）漂移并提前淡完（k=2.5）；收起以更小系数更早浮现（k=1.7）
-                        val iconK = if (ledgerMenuOpen) 2.5f else 1.7f
-                        val p = (ledgerMenuFraction.value * iconK).coerceIn(0f, 1f)
-                        alpha = 1f - p
-                        translationX = p * 10.dp.toPx()
-                        translationY = p * 10.dp.toPx()
-                    },
-                    modifier = Modifier.onGloballyPositioned { ledgerMenuAnchor.value = it.boundsInWindow() },
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    // 账本切换下拉（NexioSchedule LiquidGlassDropdownMenu；触发器在左缘，面板左对齐）。
+                    // 占位槽只负责定位与点击，玻璃圆钮与面板由页面根的 overlay 层绘制（不占顶栏布局）。
+                    // 收起态玻璃圆钮 = 本组件（采样 topBarBackdrop，页面内无自捕获先例）；
+                    // 面板展开时在 popup 层从本占位位置长出（onGloballyPositioned 只做定位上报）
+                    LiquidTopBarButton(
+                        // 账本切换用 Backup 图标，与搜索/我的同尺寸（Action 22dp）
+                        icon = MiuixIcons.Backup,
+                        contentDescription = "切换账本",
+                        iconSize = com.iji.app.ui.theme.IjiIconSize.Action,
+                        onClick = { ledgerMenuOpen = true },
+                        backdrop = topBarBackdrop,
+                        backdropAlpha = backdropAlpha,
+                        shadowAlpha = shadowAlpha,
+                        iconModifier = Modifier.graphicsLayer {
+                            // 一镜到底（NexioSchedule）：面板从本钮长出，图标随 fraction 向面板
+                            // 内部（右下）漂移并提前淡完（k=2.5）；收起以更小系数更早浮现（k=1.7）
+                            val iconK = if (ledgerMenuOpen) 2.5f else 1.7f
+                            val p = (ledgerMenuFraction.value * iconK).coerceIn(0f, 1f)
+                            alpha = 1f - p
+                            translationX = p * 10.dp.toPx()
+                            translationY = p * 10.dp.toPx()
+                        },
+                        modifier = Modifier.onGloballyPositioned { ledgerMenuAnchor.value = it.boundsInWindow() },
+                    )
+                    // 返回本月：翻月后才出现（本月不占位），与账本管理同款玻璃圆钮
+                    if (month != java.time.YearMonth.now()) {
+                        LiquidTopBarButton(
+                            icon = MiuixIcons.Reset,
+                            contentDescription = "返回本月",
+                            iconSize = com.iji.app.ui.theme.IjiIconSize.Action,
+                            onClick = { viewModel.backToThisMonth() },
+                            backdrop = topBarBackdrop,
+                            backdropAlpha = backdropAlpha,
+                            shadowAlpha = shadowAlpha,
+                        )
+                    }
+                }
             },
             onMineClick = onNavigateMine,
             endAction = { backdropAlpha, shadowAlpha ->
@@ -847,7 +816,7 @@ fun HomeScreen(
                         backdrop = ledgerBackdrop,
                         fraction = ledgerMenuFraction,
                         onDismiss = { ledgerMenuOpen = false },
-                        // 三颗按钮字形必须同尺寸（Action 22dp），Notes 语义就是账本
+                        // 三颗按钮字形必须同尺寸（Action 22dp）
                         panelAlignStart = true,
                         modifier = Modifier
                             .graphicsLayer {
@@ -861,13 +830,8 @@ fun HomeScreen(
                             },
                     ) {
                         viewModel.ledgers.forEach { name ->
-                            val currency = Currency.of(
-                                viewModel.ledgerInfos.firstOrNull { it.name == name }?.currency,
-                            )
                             LiquidGlassDropdownMenuItem(
-                                text = name +
-                                    ("　${currency.symbol} ${currency.code}"
-                                        .takeIf { currency != CurrencyDisplay.current } ?: ""),
+                                text = name,
                                 selected = name == ledger,
                                 onClick = {
                                     ledgerMenuOpen = false
@@ -982,15 +946,6 @@ fun HomeScreen(
     )
 
     // 高级筛选弹窗（范围 / 类型 / 金额区间 / 日期区间 / 分类）
-    BillDetailDialog(
-        tx = detailTx,
-        onDismiss = { detailTx = null },
-        onEdit = {
-            detailTx = null
-            editTx = it
-        },
-    )
-
     AdvancedFilterDialog(
         show = showFilterDialog,
         filter = filter,
@@ -1025,40 +980,18 @@ fun HomeScreen(
         },
     )
 
-    // 编辑账单弹窗
-    com.iji.app.ui.add.AddTransactionSheet(
-        show = editTx != null,
-        existing = editTx,
-        onDismiss = { editTx = null },
-        onConfirm = { draft ->
-            editTx?.let { tx ->
-                viewModel.updateTransaction(
-                    tx, draft.type, draft.categoryId, draft.amountCents, draft.note,
-                    draft.account, draft.tags, draft.date, draft.excludeFromStats,
-                    draft.excludeFromBudget, draft.reimburse, draft.discountCents, draft.attachments,
-                    draft.merchant, draft.counterparty, draft.counterpartyContact, draft.counterpartyOrg,
-                    draft.reimburseState, draft.reconciled,
-                    ledgerId = draft.ledgerId, transferToAccount = draft.transferToAccount,
-                    splits = draft.splits, refundOfId = draft.refundOfId,
-                    minuteOfDay = draft.minuteOfDay,
-                )
-            }
-            editTx = null
-        },
-    )
-
-    // 「记退款」面板：从原账单带出分类 / 账户 / 标签，并直接进入退款模式。
-    // 刻意**不预填金额**：退款多为部分退，给个全额默认值反而容易记错，金额这一步让用户亲手确认。
-    val refundSrc = refundSource
-    com.iji.app.ui.add.AddTransactionSheet(
-        show = refundSrc != null,
-        onDismiss = { refundSource = null },
-        prefillType = TransactionType.EXPENSE,
-        prefillCategoryId = refundSrc?.categoryId,
-        prefillAccount = refundSrc?.account?.takeIf { it.isNotBlank() },
-        prefillTags = refundSrc?.tags?.takeIf { it.isNotEmpty() },
-        prefillRefundOfId = refundSrc?.id ?: 0L,
-    )
+    // 「标注退款」弹窗：不另记一笔，直接把已退金额写在这笔账单上（统计/余额按净额联动）
+    val refundTx = refundTarget
+    if (refundTx != null) {
+        com.iji.app.ui.components.RefundAmountDialog(
+            tx = refundTx,
+            onDismissRequest = { refundTarget = null },
+            onConfirm = { cents ->
+                viewModel.setRefundedCents(refundTx, cents)
+                refundTarget = null
+            },
+        )
+    }
 
     // 附件查看器：从列表行缩略图点进来
     val viewing = viewingAttachments
@@ -1372,7 +1305,11 @@ private fun BillListSkeleton() {
     ) {
         repeat(4) { index ->
             if (index > 0) {
-                HorizontalDivider(thickness = 0.5.dp, color = DividerGray.copy(alpha = 0.6f))
+                HorizontalDivider(
+                    modifier = Modifier.padding(start = 66.dp),
+                    thickness = 0.5.dp,
+                    color = MaterialTheme.colorScheme.outline,
+                )
             }
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 14.dp),
@@ -1687,12 +1624,12 @@ private fun DayHeaderV2(day: DaySummary, expanded: Boolean, onToggle: () -> Unit
             Spacer(Modifier.width(6.dp))
             // 只显示当日实际发生的方向：两个「¥0.00」并列只是噪音
             if (dayIncome > 0L) {
-                Text("收 ${formatMoney(dayIncome)}", style = rowStyle, color = IncomeGreen)
+                Text("+${formatMoney(dayIncome)}", style = rowStyle, color = IncomeGreen)
                 Spacer(Modifier.width(8.dp))
             }
             if (dayExpense > 0L) {
                 Text(
-                    "支 ${formatMoney(dayExpense)}",
+                    "-${formatMoney(dayExpense)}",
                     style = rowStyle,
                     // 全局约定：消费红色
                     color = ExpenseAmount,
@@ -1712,7 +1649,7 @@ private fun DayHeaderV2(day: DaySummary, expanded: Boolean, onToggle: () -> Unit
 /**
  * 单条账单卡片：左滑露出右侧胶囊操作区（编辑 / 退款 / 复制 / 删除），点击空白自动回弹。
  *
- * [onRefund] 为 null 时不渲染「退款」按钮（仅正向支出才有「再退一次」的语义），
+ * [onRefund] 为 null 时不渲染「退款」按钮（仅正向支出可标注退款），
  * 此时操作区少一个胶囊 —— [maxSwipe] 与按钮排布必须用**同一个**数量推导，否则会露不全或露出空白。
  */
 @Composable
@@ -1730,12 +1667,12 @@ private fun TransactionCard(
     openCardId: Long? = null,
     onOpenChange: (Boolean) -> Unit = {},
     onClick: () -> Unit = {},
+    /** 侧滑「编辑」胶囊：进详情页并展开编辑面板 */
+    onEdit: () -> Unit = onClick,
     onLongClick: () -> Unit = {},
     onDelete: () -> Unit = {},
     onCopy: () -> Unit = {},
     onRefund: (() -> Unit)? = null,
-    /** 行下方的退款说明（「已退 ¥X · 净 ¥Y」或「退款自 …」） */
-    refundNote: String = "",
     /** 点附件缩略图 → 打开大图查看器（参数是第几张） */
     onOpenAttachments: ((Int) -> Unit)? = null,
     suppressCardClose: MutableState<Boolean>,
@@ -1810,7 +1747,7 @@ private fun TransactionCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Spacer(Modifier.weight(1f))
-            ActionPill("编辑", MiuixPrimary, onClick = { suppressCardClose.value = true; onClick() }, modifier = Modifier.width(actionPillWidth))
+            ActionPill("编辑", MiuixPrimary, onClick = { suppressCardClose.value = true; onEdit() }, modifier = Modifier.width(actionPillWidth))
             Spacer(Modifier.width(actionPillGap))
             if (onRefund != null) {
                 ActionPill("退款", com.iji.app.ui.theme.AppleOrange, onClick = { suppressCardClose.value = true; onRefund() }, modifier = Modifier.width(actionPillWidth))
@@ -1936,7 +1873,7 @@ private fun TransactionCard(
                             modifier = Modifier
                                 .size(24.dp)
                                 .clip(CircleShape)
-                                .background(if (isSelected) MiuixPrimary else AppleSeparator),
+                                .background(if (isSelected) MiuixPrimary else MaterialTheme.colorScheme.outline),
                             contentAlignment = Alignment.Center,
                         ) {
                             if (isSelected) {
@@ -1951,7 +1888,6 @@ private fun TransactionCard(
                     }
                 } else null,
                 showAccountUnderAmount = true,
-                refundNote = refundNote,
                 onOpenAttachments = onOpenAttachments,
             )
         }

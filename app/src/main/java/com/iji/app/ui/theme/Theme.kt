@@ -12,6 +12,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
+// 与 M3 的 lightColorScheme/darkColorScheme 同名，别称导入以免歧义
+import top.yukonga.miuix.kmp.theme.darkColorScheme as miuixDarkColorScheme
+import top.yukonga.miuix.kmp.theme.lightColorScheme as miuixLightColorScheme
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeController
 import top.yukonga.miuix.kmp.squircle.LocalSquircleEnabled
@@ -58,6 +61,11 @@ private val DarkColors = darkColorScheme(
     outline = Color(0xFF3A3A3C),
 )
 
+// Miuix 组件的出厂蓝是 #3482FF，与 App 主色 #2177E8 并存会出现「两个蓝」。
+// 只覆盖 primary（按钮/开关/滑杆等主控件的实际取色角色），其余角色沿用 Miuix 默认。
+private val MiuixLightColors = miuixLightColorScheme(primary = MiuixPrimary)
+private val MiuixDarkColors = miuixDarkColorScheme(primary = MiuixPrimaryDark)
+
 // 全局主题状态
 object ThemeState {
     var themeMode by mutableStateOf("system")
@@ -82,7 +90,9 @@ fun IjiTheme(
         else -> ColorSchemeMode.System
     }
 
-    val miuixController = remember(miuixMode) { ThemeController(miuixMode) }
+    val miuixController = remember(miuixMode) {
+        ThemeController(miuixMode, MiuixLightColors, MiuixDarkColors)
+    }
     MiuixTheme(
         controller = miuixController,
         content = {

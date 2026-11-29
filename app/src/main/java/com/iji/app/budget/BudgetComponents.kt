@@ -3,7 +3,9 @@ package com.iji.app.budget
 import android.content.Context
 import android.util.Log
 import com.iji.app.data.db.DbProvider
+import com.iji.app.data.model.WeekStart
 import com.iji.app.data.repository.BudgetRepository
+import com.iji.app.data.repository.SettingsRepository
 
 /**
  * 预算相关组件的装配入口。
@@ -29,7 +31,9 @@ object BudgetComponents {
 
     fun repository(): BudgetRepository = runCatching {
         val db = DbProvider.database
-        BudgetRepository(db.budgetDao(), db.budgetAlertDao())
+        BudgetRepository(db.budgetDao(), db.budgetAlertDao()) {
+            appContext?.let { SettingsRepository.getWeekStartDay(it) } ?: WeekStart.MONDAY
+        }
     }.getOrElse {
         Log.w(TAG, "BudgetRepository 初始化失败，回退空实现（预算提醒不可用）", it)
         BudgetRepository(null, null)

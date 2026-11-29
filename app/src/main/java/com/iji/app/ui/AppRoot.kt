@@ -3,6 +3,7 @@ package com.iji.app.ui
 import com.iji.app.ui.mine.StartupUpdateCheck
 import com.iji.app.ui.mine.UpdateDialog
 import com.iji.app.ui.mine.privacyPolicyVersion
+import com.iji.app.autorecord.AutoRecordStore
 import com.iji.app.data.repository.SettingsRepository
 import com.iji.app.ui.components.exitApp
 
@@ -18,19 +19,19 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -66,6 +67,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import androidx.navigation.NavType
+import com.iji.app.ui.components.IjiIcons
 import com.iji.app.ui.components.ijiTopBarSafeTopPadding
 import com.iji.app.ui.nav.NavMotion
 import com.iji.app.ui.add.AddTransactionSheet
@@ -80,6 +82,12 @@ import com.iji.app.ui.mine.AvatarEditScreen
 import com.iji.app.ui.mine.MineScreen
 import com.iji.app.ui.mine.PasswordProtectScreen
 import com.iji.app.ui.mine.AutoBookkeepingScreen
+import com.iji.app.ui.mine.AutoPermissionScreen
+import com.iji.app.ui.mine.AutoRecordHistoryScreen
+import com.iji.app.ui.mine.AutoRulesScreen
+import com.iji.app.ui.mine.AutoSettleScreen
+import com.iji.app.ui.mine.ScreenshotSettingsScreen
+import com.iji.app.ui.mine.ScreenshotPermissionScreen
 import com.iji.app.ui.mine.PreferencesScreen
 import com.iji.app.ui.mine.LedgerManageScreen
 import com.iji.app.ui.mine.RecurringManageScreen
@@ -104,7 +112,6 @@ import com.iji.app.ui.mine.TemplateEditScreen
 import com.iji.app.ui.budget.CategoryBudgetScreen
 import com.iji.app.ui.mine.BudgetScreen
 import com.iji.app.ui.mine.FontSizeScreen
-import com.iji.app.ui.mine.PermissionCheckScreen
 import com.iji.app.lock.AppLockManager
 import com.iji.app.lock.LockScreen
 import com.iji.app.ui.components.LocalOverlayBackStack
@@ -112,14 +119,11 @@ import com.iji.app.ui.components.OverlayBackHandler
 import com.iji.app.ui.components.OverlayBackStack
 import androidx.activity.compose.PredictiveBackHandler
 import com.iji.app.ui.util.PredictiveBackSettings
+import com.iji.app.ui.util.isAppDarkTheme
 import kotlin.coroutines.cancellation.CancellationException
 import com.iji.app.ui.stats.CategoryBillsScreen
 import com.iji.app.ui.stats.StatsScreen
-import com.iji.app.ui.components.navbar.LiquidBottomTab
-import com.iji.app.ui.components.navbar.LiquidBottomTabs
-import com.iji.app.ui.components.navbar.LiquidBottomTrailing
 import com.iji.app.ui.effects.glass.LocalAppBackdrop
-import com.iji.app.ui.util.isAppDarkTheme
 import com.kyant.backdrop.AppThemeSnapshotSync
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
@@ -128,13 +132,17 @@ import kotlin.math.abs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.runtime.snapshotFlow
+import com.iji.app.ui.components.navbar.LiquidBottomTab
+import com.iji.app.ui.components.navbar.LiquidBottomTabs
+import com.iji.app.ui.components.navbar.LiquidBottomTrailing
+import top.yukonga.miuix.kmp.basic.NavigationRail
+import top.yukonga.miuix.kmp.basic.NavigationRailItem
 import top.yukonga.miuix.kmp.basic.SnackbarHost
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Add
 import top.yukonga.miuix.kmp.icon.extended.BankCards
 import top.yukonga.miuix.kmp.icon.extended.ListView
 import top.yukonga.miuix.kmp.icon.extended.Months
-import top.yukonga.miuix.kmp.icon.extended.Notes
 
 /** 路由表 */
 object Routes {
@@ -149,12 +157,18 @@ object Routes {
     const val EDIT_ACCOUNT = "edit_account/{accountId}"      // 编辑账户
     const val BORROW_LEND = "borrow_lend/{direction}"        // 借贷记录（借入 / 借出）
     const val BORROW_LEND_DETAIL = "borrow_lend_detail/{txId}"  // 借贷订单详情
+    /**
+     * 账单详情：列表（账本 / 日历 / 账户 / 标签 / 分类下钻）点一行进来。
+     * `edit=true` 时进页即展开编辑面板（列表行侧滑的「编辑」走这条）。
+     */
+    const val BILL_DETAIL = "bill_detail/{txId}?edit={edit}"
     const val MINE = "mine"          // 我的
     const val AI = "ai"              // AI 记账
     const val PROMPTS = "prompts"          // 提示词与规则（AI 提示词 + 本地识别规则）
     const val PROMPT_EDIT = "prompt_edit/{kind}"          // 单条提示词编辑（kind = AiPromptKind.key）
     const val LOCAL_RULE_EDIT = "local_rule_edit/{ruleId}" // 本地识别规则编辑（ruleId = new 表示新增）
     const val NOTIFICATION_RULES = "notification_rules"  // 通知识别规则（过滤关键词 + 支持来源）
+    
     const val SMART_CAPTURE = "smart_capture"            // 智能识别（一句话 / 小票 / 语音，手动触发）
     const val PASSWORD_PROTECT = "password_protect"
     const val CATEGORY_MANAGE = "category_manage"
@@ -170,8 +184,13 @@ object Routes {
     const val REIMBURSE_MANAGE = "reimburse_manage"  // 应收 / 垫付
     const val FONT_SIZE = "font_size"
     const val AUTO_BOOKKEEPING = "auto_bookkeeping"
+    const val AUTO_PERMISSION = "auto_permission"  // 权限与运行保障（两种模式共用）
+    const val AUTO_RULES = "auto_rules"            // 全自动：分类规则 / 账户匹配 / 重复识别
+    const val AUTO_RECORD_HISTORY = "auto_record_history"  // 全自动：识别记录（全部）
+    const val AUTO_SETTLE = "auto_settle"          // 弹窗与落账（两种模式共用）
+    const val SCREENSHOT_SETTINGS = "screenshot_settings"  // 识屏设置（倒计时）
+    const val SCREENSHOT_PERMISSION = "screenshot_permission"  // 识屏权限（截屏授权 / 通知 / 悬浮窗）
     const val PREFERENCES = "preferences"
-    const val PERMISSION_CHECK = "permission_check"  // 权限检验（通知 / 后台 / 电池优化 / Shizuku / 无障碍）
     const val ABOUT = "about"
     const val DONATION = "donation"           // 捐赠支出（赞赏码 + 手工公示）
     const val CRASH_LOG = "crash_log"
@@ -181,10 +200,12 @@ object Routes {
     const val ONBOARDING_RECONFIGURE = "onboarding_reconfigure"  // 引导教程页底部「重新配置引导」
     const val LICENSE = "license"            // 开源许可
     const val PRIVACY = "privacy"            // 隐私政策
+    /** 桌面快捷方式「手动记账」/「模板记账」：不是页面，收到后直接弹记一笔面板 */
+    const val QUICK_ADD = "quick_add"
+    const val QUICK_ADD_TEMPLATE = "quick_add_template"
     const val BILL_IMPORT = "bill_import"
     const val BILL_IMPORT_PREVIEW = "bill_import_preview"  // 导入预览（CSV / 截图识别共用）
     const val IMPORT_HISTORY = "import_history"          // 导入记录与恢复
-    const val SCREENSHOT_IMPORT = "screenshot_import"  // 截屏批量导入
     const val LEDGER_MANAGE = "ledger_manage"
     const val BACKUP_SETTINGS = "backup_settings"  // 数据与备份（原「备份与恢复」，已并入数据管理）
     const val CLOUD_BACKUP = "cloud_backup"  // 网盘备份（WebDAV）：配置 / 上传 / 恢复 / 自动备份
@@ -223,16 +244,23 @@ private val TabRouteSet: Set<String> = TabOrder.toSet()
 private val ImmersiveRoutes: Set<String> = TabRouteSet + setOf(
     Routes.MINE,
     Routes.PREFERENCES,
-    Routes.PERMISSION_CHECK,
     Routes.FONT_SIZE,
     Routes.PASSWORD_PROTECT,
     Routes.TAG_MANAGE,
     Routes.TAG_BILLS,
+    Routes.BILL_DETAIL,
     Routes.BUDGET,
     Routes.BILL_IMPORT,
     Routes.BILL_IMPORT_PREVIEW,
     Routes.IMPORT_HISTORY,
     Routes.AUTO_BOOKKEEPING,
+    Routes.AUTO_PERMISSION,
+    Routes.AUTO_RULES,
+    Routes.AUTO_SETTLE,
+    Routes.SCREENSHOT_SETTINGS,
+    Routes.SCREENSHOT_PERMISSION,
+    // 漏登记会让 ijiRoute 先垫一次顶部安全区，MineSubPage 再让一次顶栏高度 —— 顶栏整体下移
+    Routes.AUTO_RECORD_HISTORY,
     Routes.CATEGORY_EDIT,
     Routes.STATS_CATEGORY,
     Routes.TEMPLATE_MANAGE,
@@ -245,7 +273,6 @@ private val ImmersiveRoutes: Set<String> = TabRouteSet + setOf(
     Routes.BACKUP_SETTINGS,
     Routes.CLOUD_BACKUP,
     Routes.CATEGORY_MANAGE,
-    Routes.SCREENSHOT_IMPORT,
     Routes.ABOUT,
     Routes.DONATION,
     Routes.CHANGELOG,
@@ -372,6 +399,10 @@ fun IjiApp() {
 
     val navController = rememberNavController()
 
+    var showAddSheet by rememberSaveable { mutableStateOf(false) }
+    var prefillBill by remember { mutableStateOf<com.iji.app.ai.AiBookkeepingService.BillResult?>(null) }
+    var openTemplatePicker by rememberSaveable { mutableStateOf(false) }
+
     // 通知点击带来的目标路由（见 NavIntentHolder）：导航一次后立即清空，
     // 避免重组/旋转屏幕时重复跳转。Activity 冷启动与前台 onNewIntent 两条路径都会写入。
     val pendingRoute by NavIntentHolder.pendingRoute.collectAsStateWithLifecycle()
@@ -379,22 +410,23 @@ fun IjiApp() {
         val route = pendingRoute ?: return@LaunchedEffect
         // 引导未完成时，通知冷启动不得把首屏顶成目标页；放行后状态变 DONE，这里再消费
         if (onboardingState == SettingsRepository.ONBOARDING_PENDING) return@LaunchedEffect
-        navController.navigate(route)
+        when (route) {
+            // 面板不是页面，交给 NavController 会因无对应目的地而崩
+            Routes.QUICK_ADD, Routes.QUICK_ADD_TEMPLATE -> {
+                openTemplatePicker = route == Routes.QUICK_ADD_TEMPLATE
+                showAddSheet = true
+            }
+            else -> navController.navigate(route)
+        }
         NavIntentHolder.consume()
     }
-
-    var showAddSheet by rememberSaveable { mutableStateOf(false) }
-    var prefillBill by remember { mutableStateOf<com.iji.app.ai.AiBookkeepingService.BillResult?>(null) }
 
     // 自动记账：用户点了通知里的「记一笔」→ 打开记账面板并预填（金额/商家/账户已解析好）
     val pendingBill by PendingBillHolder.pending.collectAsStateWithLifecycle()
     LaunchedEffect(pendingBill) {
         val bill = pendingBill ?: return@LaunchedEffect
-        // 记账偏好指定了账本 → 通知账单落到那本账；留空则保持用户当前账本
-        val preferred = com.iji.app.accessibility.AutoBookkeepingPrefs.ledger(context)
-        if (preferred.isNotBlank()) {
-            com.iji.app.data.repository.LedgerSelection.select(preferred)
-        }
+        // 账本随面板参数传入（bill.ledgerId），不再切换全局当前账本：
+        // 收一笔通知账单不该把整个 App 切到另一本账
         prefillBill = bill
         showAddSheet = true
         PendingBillHolder.consume()
@@ -556,7 +588,7 @@ fun IjiApp() {
             )
         },
     ) { innerPadding ->
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 // 背景铺满（含状态栏区域），否则二级页面顶部会露出窗口底色形成色带。
@@ -565,6 +597,8 @@ fun IjiApp() {
                 // 否则切页第一帧整个 NavHost 就会跳一个状态栏高度。
                 .padding(bottom = innerPadding.calculateBottomPadding()),
         ) {
+            // 宽屏（平板/横屏）走左侧 rail，手机走底部悬浮胶囊
+            val wideLayout = maxWidth >= 600.dp
             NavHost(
                 navController = navController,
                 // 同意隐私后落地的第一屏就是引导页（隐私门禁尚未 return 时 NavController 还不存在，
@@ -576,6 +610,8 @@ fun IjiApp() {
                 },
                 modifier = Modifier
                     .fillMaxSize()
+                    // 宽屏给左侧 rail 让位，避免内容被压在图标轨下面
+                    .padding(start = if (wideLayout) 80.dp else 0.dp)
                     .nestedScroll(backdropScrollConnection)
                     // recordKey 用常量：路由变化不额外触发强制录制；tab 平推期间由
                     // mustRecord 逐帧录制，底栏玻璃同步跟随正在移动的内容。
@@ -595,6 +631,8 @@ fun IjiApp() {
                     HomeScreen(
                         onNavigateMine = { navController.navigate(Routes.MINE) },
                         onNavigateLedgerManage = { navController.navigate(Routes.LEDGER_MANAGE) },
+                        onNavigateBillDetail = { navController.navigate("bill_detail/$it") },
+                        onEditBillDetail = { navController.navigate("bill_detail/$it?edit=true") },
                     )
                 }
                 // 首次启动引导：完成 / 跳过都把引导出栈后落主页（onCancel 在首启模式下不会被调用）
@@ -686,6 +724,7 @@ fun IjiApp() {
                         accountId = id,
                         onBack = { navController.popBackStack() },
                         onNavigateEdit = { navController.navigate("edit_account/$it") },
+                        onNavigateBillDetail = { navController.navigate("bill_detail/$it") },
                         onNavigateReconcile = { name ->
                             navController.navigate(
                                 "reconcile?account=${java.net.URLEncoder.encode(name, "UTF-8")}",
@@ -728,6 +767,7 @@ fun IjiApp() {
                 ijiRoute(Routes.CALENDAR) {
                     CalendarScreen(
                         onNavigateMine = { navController.navigate(Routes.MINE) },
+                        onNavigateBillDetail = { navController.navigate("bill_detail/$it") },
                     )
                 }
                 ijiRoute(Routes.STATS) {
@@ -758,6 +798,7 @@ fun IjiApp() {
                         start = dateArg("start"),
                         end = dateArg("end"),
                         onBack = { navController.popBackStack() },
+                        onNavigateBillDetail = { navController.navigate("bill_detail/$it") },
                     )
                 }
                 ijiRoute(Routes.MINE) {
@@ -867,6 +908,26 @@ fun IjiApp() {
                     TagBillsScreen(
                         tag = backStack.arguments?.getString("tag").orEmpty(),
                         onBack = { navController.popBackStack() },
+                        onNavigateBillDetail = { navController.navigate("bill_detail/$it") },
+                    )
+                }
+                ijiRoute(
+                    Routes.BILL_DETAIL,
+                    arguments = listOf(
+                        navArgument("txId") { type = NavType.LongType },
+                        navArgument("edit") {
+                            type = NavType.BoolType
+                            defaultValue = false
+                        },
+                    ),
+                ) { backStack ->
+                    com.iji.app.ui.bill.BillDetailScreen(
+                        txId = backStack.arguments?.getLong("txId") ?: 0L,
+                        // 列表侧滑「编辑」直接展开编辑面板，与点行进来（只看）区分开
+                        startInEdit = backStack.arguments?.getBoolean("edit") == true,
+                        onBack = { navController.popBackStack() },
+                        // 关联账单：点关联的另一笔再压一层详情，返回按键自然回上一笔
+                        onOpenBill = { navController.navigate("bill_detail/$it") },
                     )
                 }
                 ijiRoute(Routes.LEDGER_MANAGE) {
@@ -911,6 +972,28 @@ fun IjiApp() {
                         onNavigate = { route -> navController.navigate(route) },
                     )
                 }
+                ijiRoute(Routes.AUTO_PERMISSION) {
+                    AutoPermissionScreen(onBack = { navController.popBackStack() })
+                }
+                ijiRoute(Routes.AUTO_RULES) {
+                    AutoRulesScreen(onBack = { navController.popBackStack() })
+                }
+                ijiRoute(Routes.AUTO_RECORD_HISTORY) {
+                    AutoRecordHistoryScreen(onBack = { navController.popBackStack() })
+                }
+                ijiRoute(Routes.AUTO_SETTLE) {
+                    AutoSettleScreen(onBack = { navController.popBackStack() })
+                }
+                ijiRoute(Routes.SCREENSHOT_SETTINGS) {
+                    ScreenshotSettingsScreen(onBack = { navController.popBackStack() })
+                }
+                ijiRoute(Routes.SCREENSHOT_PERMISSION) {
+                    ScreenshotPermissionScreen(
+                        onBack = { navController.popBackStack() },
+                        // 截屏来源在自动记账主页，退回上一页即可看到来源选择
+                        onOpenSourcePicker = { navController.popBackStack() },
+                    )
+                }
                 ijiRoute(Routes.SMART_CAPTURE) {
                     com.iji.app.ui.mine.SmartCaptureScreen(
                         onBack = { navController.popBackStack() },
@@ -930,11 +1013,6 @@ fun IjiApp() {
                     PreferencesScreen(
                         onBack = { navController.popBackStack() },
                         onFontSize = { navController.navigate(Routes.FONT_SIZE) },
-                    )
-                }
-                ijiRoute(Routes.PERMISSION_CHECK) {
-                    PermissionCheckScreen(
-                        onBack = { navController.popBackStack() },
                     )
                 }
                 ijiRoute(Routes.ABOUT) {
@@ -970,9 +1048,6 @@ fun IjiApp() {
                 ijiRoute(Routes.IMPORT_HISTORY) {
                     com.iji.app.ui.mine.ImportHistoryScreen(onBack = { navController.popBackStack() })
                 }
-                ijiRoute(Routes.SCREENSHOT_IMPORT) {
-                    com.iji.app.ui.mine.ScreenshotImportScreen(onBack = { navController.popBackStack() })
-                }
 
                 // 「提示词与规则」总览 → 二级页（提示词编辑 / 本地规则编辑）
                 ijiRoute(Routes.PROMPTS) {
@@ -1003,60 +1078,93 @@ fun IjiApp() {
                 }
             }
 
-            // 液态玻璃底部导航（4 tab + 加号）：与 NavHost 同级、悬浮于内容之上，
-            // 不在 NavHost 的 AnimatedContentScope 内 —— 切 tab 的整页平推带不走它，
-            // 也不会触发它自己的动画，因此 4 个 tab 之间位置恒定。
-            // 只有进出主 tab 区（如进入「我的」等子页）才单独滑出 / 滑入：
-            // 纯位移、不做透明度混合，位移弹簧与 NavMotion 的 push/pop 同组，同起同落。
-            //
-            // 加号圆钮是底栏形状的一部分（LiquidBottomTrailing，胶囊 ∪ 圆 ∪ 融球颈同一条轮廓），
-            // 不再是贴在旁边的一颗独立按钮。
-            AnimatedVisibility(
-                visible = showBottomBar,
-                modifier = Modifier.align(Alignment.BottomCenter),
-                enter = slideInVertically(motion.slideSpring()) { it },
-                exit = slideOutVertically(motion.slideSpring()) { it },
-            ) {
-                Box(
+            // 全 App 返回键总入口（见 OverlayBackHandler）：栈里有弹窗时只关闭栈顶那一个。
+            // 必须写在 NavHost 之后：同一 dispatcher 后注册者先响应，写在 NavHost 之前会被
+            // NavHost 内置出栈 handler 抢先（实测在详情页开着记一笔抽屉按返回会直接退页）。
+            // 「记一笔」抽屉自身不拦截返回键；抽屉里再开选择器时选择器位于栈顶，先关选择器。
+            OverlayBackHandler()
+
+            // 手机：胶囊 + 圆钮双玻璃底栏；宽屏：左侧 rail，内容让出 80dp。
+            // 与 NavHost 同级，只在进出主 tab 区时滑入/滑出。
+            if (wideLayout) {
+                NavigationRail(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
-                        .height(56.dp),
+                        .align(Alignment.CenterStart)
+                        .fillMaxHeight(),
+                    expanded = false,
+                    color = MaterialTheme.colorScheme.background,
+                    showDivider = false,
                 ) {
-                    LiquidBottomTabs(
-                        // 用 remember 固定 lambda 实例：否则每次重组都换新引用，
-                        // 内部 snapshotFlow 会反复重启、指示器被冲回起点
-                        selectedTabIndex = remember(selectedTab) { { selectedTab } },
-                        // 组件在手势松手与外部路由同步两条路径都会回调 onTabSelected，
-                        // 这里做去重：重复点当前 tab 不再 navigate 一次
-                        //（navigate 带着 popUpTo(saveState)+restoreState 会把目标页拆掉重建，
-                        // 表现为「点 tab 顿一下」）。
-                        onTabSelected = remember(navController) {
-                            var reportedIndex = Int.MIN_VALUE
-                            { index: Int ->
-                                if (index != reportedIndex) {
-                                    reportedIndex = index
+                    MainTabs.forEachIndexed { index, tab ->
+                        NavigationRailItem(
+                            selected = selectedTab == index,
+                            onClick = {
+                                if (selectedTab != index) {
                                     navigateToTab(navController, routeForTabIndex(index))
                                 }
-                            }
-                        },
-                        backdrop = backdrop,
-                        tabsCount = 4,
-                        containerHeight = 56.dp,
-                        trailing = LiquidBottomTrailing(
-                            icon = MiuixIcons.Demibold.Add,
-                            contentDescription = "记一笔",
-                            onClick = { showAddSheet = true },
-                        ),
-                        modifier = Modifier.fillMaxWidth(),
+                            },
+                            icon = tab.icon,
+                            label = tab.label,
+                        )
+                    }
+                    NavigationRailItem(
+                        selected = false,
+                        onClick = { showAddSheet = true },
+                        icon = MiuixIcons.Demibold.Add,
+                        label = "记一笔",
+                    )
+                }
+            } else {
+                AnimatedVisibility(
+                    visible = showBottomBar,
+                    modifier = Modifier.align(Alignment.BottomCenter),
+                    enter = slideInVertically(motion.slideSpring()) { it },
+                    exit = slideOutVertically(motion.slideSpring()) { it },
+                ) {
+                    // 每格 21% 屏宽；4 格放不下时收到可用宽度
+                    val pillWidth = minOf(
+                        maxWidth * 0.21f * MainTabs.size,
+                        maxWidth - 24.dp - 10.dp - 56.dp,
+                    )
+                    // 胶囊可覆盖透明手势条；三键导航不透明，让到它上方
+                    val navBottom = WindowInsets.navigationBars
+                        .asPaddingValues()
+                        .calculateBottomPadding()
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = if (navBottom > 40.dp) navBottom + 8.dp else 8.dp)
+                            .height(56.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        // 四个 tab 统一用 Miuix 图标（Regular 变体，
-                        // 即 MiuixIcons.xxx 不带 Light/Normal/Medium/Demibold 前缀）。
-                        // 官方 miuix-icons 0.9.4 已内置这 4 个，直接引用即可，**不要**把源码复制进工程。
-                        LiquidBottomTab { BottomTabContent("账本", MiuixIcons.ListView, selectedTab == 0) }
-                        LiquidBottomTab { BottomTabContent("资产", MiuixIcons.BankCards, selectedTab == 1) }
-                        LiquidBottomTab { BottomTabContent("日历", MiuixIcons.Months, selectedTab == 2) }
-                        LiquidBottomTab { BottomTabContent("统计", MiuixIcons.Notes, selectedTab == 3) }
+                        LiquidBottomTabs(
+                            // 固定 lambda 实例，否则内部 snapshotFlow 反复重启
+                            selectedTabIndex = remember(selectedTab) { { selectedTab } },
+                            // 手势与路由同步都会回调，去重避免重复 navigate
+                            onTabSelected = remember(navController) {
+                                var reportedIndex = Int.MIN_VALUE
+                                { index: Int ->
+                                    if (index != reportedIndex) {
+                                        reportedIndex = index
+                                        navigateToTab(navController, routeForTabIndex(index))
+                                    }
+                                }
+                            },
+                            backdrop = backdrop,
+                            tabsCount = MainTabs.size,
+                            trailing = LiquidBottomTrailing(
+                                icon = MiuixIcons.Demibold.Add,
+                                contentDescription = "记一笔",
+                                onClick = { showAddSheet = true },
+                            ),
+                            modifier = Modifier
+                                .width(pillWidth + 10.dp + 56.dp)
+                                .height(56.dp),
+                        ) {
+                            MainTabs.forEach { tab ->
+                                LiquidBottomTab { BottomTabContent(tab.label, tab.icon) }
+                            }
+                        }
                     }
                 }
             }
@@ -1086,12 +1194,6 @@ fun IjiApp() {
             }
         }
 
-        // 全 App 返回键总入口（见 OverlayBackHandler）：栈里有弹窗时只关闭栈顶那一个。
-        // 「记一笔」抽屉自身不拦截返回键（Miuix OverlayBottomSheet 未处理，过去会直接退回桌面），
-        // 现在由 OverlayBackStack 统一兜底；抽屉里再开选择器时，选择器更晚打开、位于栈顶，
-        // 返回键先关选择器、再关抽屉。全部关闭后 enabled=false，返回键交还系统默认行为。
-        OverlayBackHandler()
-
         // 应用更新：A 启动即检查（静默，每天一次）+ A/B 共用的更新弹窗。
         // 必须留在 Scaffold 内容 lambda 内，IjiDialog 的弹层宿主由它提供。
         StartupUpdateCheck()
@@ -1099,60 +1201,65 @@ fun IjiApp() {
 
         AddTransactionSheet(
             show = showAddSheet,
-            onDismiss = { showAddSheet = false; prefillBill = null },
-            prefillType = prefillBill?.let { if (it.type == "income") com.iji.app.data.model.TransactionType.INCOME else com.iji.app.data.model.TransactionType.EXPENSE },
-            prefillCategoryId = prefillBill?.categoryHint?.let { catName ->
-                (com.iji.app.data.repository.CategoryCatalog.expenses + com.iji.app.data.repository.CategoryCatalog.incomes)
-                    .firstOrNull { it.name == catName.trim() }?.id
+            onDismiss = {
+                showAddSheet = false
+                prefillBill = null
+                openTemplatePicker = false
             },
+            openTemplatePicker = openTemplatePicker,
+            prefillType = prefillBill?.let { if (it.type == "income") com.iji.app.data.model.TransactionType.INCOME else com.iji.app.data.model.TransactionType.EXPENSE },
+            // 通知记账已给出真实分类 id；只有 AI / 语音等按分类名回传的来源才走名字解析
+            prefillCategoryId = prefillBill?.categoryId?.takeIf { it.isNotBlank() }
+                ?: prefillBill?.categoryHint?.let { catName ->
+                    (com.iji.app.data.repository.CategoryCatalog.expenses + com.iji.app.data.repository.CategoryCatalog.incomes)
+                        .firstOrNull { it.name == catName.trim() }?.id
+                },
             // 名称对不上时由面板提示「未识别分类」，不要静默落到默认分类
             prefillCategoryHint = prefillBill?.categoryHint,
             prefillAmountCents = prefillBill?.amountCents,
             prefillNote = prefillBill?.note,
             prefillAccount = prefillBill?.accountHint,
             prefillTags = prefillBill?.tags,
+            prefillLedgerId = prefillBill?.ledgerId?.takeIf { it.isNotBlank() },
+            // 通知账单保存成功后把「识别记录」里那条改成已确认，否则会一直挂在待入账
+            onSubmitted = {
+                prefillBill?.recordKey?.takeIf { it.isNotBlank() }
+                    ?.let { AutoRecordStore.markConfirmedByKey(context, it) }
+            },
         )
 
     }
     }
 }
 
-/**
- * 底栏图标的视觉下移量。
- *
- * `LiquidBottomTab` 内部 Column 是 `Arrangement.spacedBy(2.dp, CenterVertically)`，
- * 即图标与文字本来就有 2dp 间距。这里用 `offset` 再让图标下移一点，使其**更贴近文字**；
- * `offset` 只做位移、不占布局空间，因此不会破坏 tab 内容的整体垂直居中。
- * 想更紧/更松直接调这个值（0.dp = 恢复原位）。
- */
-private val BOTTOM_TAB_ICON_OFFSET_Y = 1.5.dp
+/** 主 tab 定义，底栏与宽屏 rail 共用 */
+private data class MainTab(val label: String, val icon: ImageVector)
 
-/**
- * 单个 tab 的内容：图标 + 文字，颜色跟随主题黑/白（与液态玻璃胶囊一致）。
- *
- * 选中为实色、未选中降到 45% 透明度以区分状态。[LiquidBottomTab] 不向 content 暴露选中态，
- * 由调用方按当前路由算出 selected 后传入。
- */
+private val MainTabs = listOf(
+    MainTab("账本", MiuixIcons.ListView),
+    MainTab("资产", MiuixIcons.BankCards),
+    MainTab("日历", MiuixIcons.Months),
+    MainTab("统计", IjiIcons.SoundWave),
+)
+
+/** 单个 tab：图标 + 文字，颜色统一 80%（选中由滑块表达） */
 @Composable
-private fun ColumnScope.BottomTabContent(
-    label: String,
-    icon: ImageVector,
-    selected: Boolean,
-) {
-    val base = if (isAppDarkTheme()) Color.White else Color.Black
-    val alpha = if (selected) 1f else 0.45f
+private fun ColumnScope.BottomTabContent(label: String, icon: ImageVector) {
+    val tint = if (isAppDarkTheme()) {
+        Color.White.copy(alpha = 0.8f)
+    } else {
+        Color.Black.copy(alpha = 0.8f)
+    }
     Icon(
-        icon,
+        imageVector = icon,
         contentDescription = label,
-        tint = base.copy(alpha = alpha),
-        modifier = Modifier
-            .size(22.dp)
-            .offset(y = BOTTOM_TAB_ICON_OFFSET_Y),
+        tint = tint,
+        modifier = Modifier.size(24.dp),
     )
     Text(
-        label,
-        color = base.copy(alpha = alpha),
-        fontSize = 10.sp,
+        text = label,
+        color = tint,
+        fontSize = 11.sp,
         fontWeight = FontWeight.Medium,
     )
 }

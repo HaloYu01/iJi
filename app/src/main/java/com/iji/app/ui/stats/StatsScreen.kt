@@ -14,7 +14,10 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -39,6 +42,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,35 +52,41 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.iji.app.CategoryStat
 import com.iji.app.MainViewModel
-import com.iji.app.MonthStat
-import com.iji.app.data.model.CurrencyDisplay
+import com.iji.app.data.model.WeekStart
 import com.iji.app.data.repository.CategoryCatalog
+import com.iji.app.data.repository.SettingsRepository
 import com.iji.app.ui.components.ContentState
+import com.iji.app.ui.components.IjiSegmentedArrival
 import com.iji.app.ui.components.IjiSegmentedRow
 import com.iji.app.ui.components.IjiTopBar
 import com.iji.app.ui.components.IjiTextAction
@@ -86,6 +96,7 @@ import com.iji.app.ui.components.formatMoney
 import com.iji.app.ui.components.ijiIconFocusRing
 import com.iji.app.ui.components.ijiTopBarContentPadding
 import com.iji.app.ui.components.ijiTopBarRecordHeight
+import com.iji.app.ui.components.topbar.LiquidTopBarButton
 import com.iji.app.ui.components.topbar.rememberTopBarScrollBehavior
 import com.iji.app.ui.components.topbar.topBarContentInset
 import com.iji.app.ui.theme.AppleRed
@@ -105,13 +116,12 @@ import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.ChevronBackward
 import top.yukonga.miuix.kmp.icon.extended.ChevronForward
-import java.time.DayOfWeek
+import top.yukonga.miuix.kmp.icon.extended.Reset
 import java.time.LocalDate
 import java.time.Year
 import java.time.YearMonth
 import java.time.temporal.ChronoUnit
 import java.time.temporal.IsoFields
-import java.time.temporal.TemporalAdjusters
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.hypot
@@ -129,9 +139,9 @@ private const val MIN_BAR_FRACTION = 0.03f
  *
  * 口径约定：
  * - 「当期」= 周 / 月 / 年维度下的同一时间段，收支概览与分类构成共用；
- * - 「趋势」有自己的范围选择（近6月 / 近12月 / 今年 / 全部），卡内显式标注，二者互不影响。
+ * - 「趋势」与「当期」共用顶部时间选择器（维度 + 日期导航），趋势卡内无独立范围选择。
  *
- * 图表类型按数据语义固定：构成用环形、趋势用折线，不提供图表类型切换。
+ * 图表类型按数据语义固定：构成用环形、趋势用柱状图（支出 / 收入单系列切换）。
  */
 @Composable
 fun StatsScreen(
@@ -152,6 +162,9 @@ fun StatsScreen(
     val week by viewModel.selectedWeek.collectAsStateWithLifecycle()
     val month by viewModel.selectedMonth.collectAsStateWithLifecycle()
     val year by viewModel.selectedYear.collectAsStateWithLifecycle()
+    // 周起点（1=周一/6=周六/7=周日）：从本页跳偏好页改设置后返回会重组，LaunchedEffect 重推即生效
+    val weekStart = SettingsRepository.getWeekStartDay(LocalContext.current)
+    LaunchedEffect(weekStart) { viewModel.setWeekStartDay(weekStart) }
     // 平板 / 横屏（≥600dp）用双列，窄屏单列
     val isWide = LocalConfiguration.current.screenWidthDp >= 600
 
@@ -172,26 +185,34 @@ fun StatsScreen(
     }
     val scrollBehavior = rememberTopBarScrollBehavior()
 
-    // 当前是否已经停在「本期」：决定「回到本期」是否可点
-    val isCurrentPeriod = remember(dimension, week, month, year) {
+    // 是否停在本期：决定顶栏「回到本期」显隐
+    val isCurrentPeriod = remember(dimension, week, month, year, weekStart) {
         when (dimension) {
-            StatsDimension.WEEK -> week.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)) ==
-                LocalDate.now().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+            StatsDimension.WEEK -> WeekStart.startOf(week, weekStart) ==
+                WeekStart.startOf(LocalDate.now(), weekStart)
             StatsDimension.MONTH -> month == YearMonth.now()
             StatsDimension.YEAR -> year == Year.now()
         }
     }
     val periodTitle = when (dimension) {
-        // 跨年周用 ISO 周所属年，避免出现「2027年第1周」落在 12 月的错位
-        StatsDimension.WEEK -> "${week.get(IsoFields.WEEK_BASED_YEAR)}年第${
-            week.get(IsoFields.WEEK_OF_WEEK_BASED_YEAR)
-        }周"
+        // 跨年周用 ISO 周所属年，避免出现「2027年第1周」落在 12 月的错位；
+        // 非周一起点没有对应周号，标题直接给日期区间
+        StatsDimension.WEEK ->
+            if (weekStart == WeekStart.MONDAY) {
+                "${week.get(IsoFields.WEEK_BASED_YEAR)}年第${
+                    week.get(IsoFields.WEEK_OF_WEEK_BASED_YEAR)
+                }周"
+            } else {
+                val start = WeekStart.startOf(week, weekStart)
+                val end = start.plusDays(6)
+                "${start.year}/${start.monthValue}/${start.dayOfMonth} – ${end.monthValue}/${end.dayOfMonth}"
+            }
         StatsDimension.MONTH -> "${month.year}年${month.monthValue}月"
         StatsDimension.YEAR -> "${year.value}年"
     }
     // 周维度的起止日期信息量最大；月/年标题本身已说明范围，不重复
     val rangeText = period.range
-        ?.takeIf { dimension == StatsDimension.WEEK }
+        ?.takeIf { dimension == StatsDimension.WEEK && weekStart == WeekStart.MONDAY }
         ?.let { "${it.start.monthValue}/${it.start.dayOfMonth} – ${it.end.monthValue}/${it.end.dayOfMonth}" }
         .orEmpty()
 
@@ -219,12 +240,18 @@ fun StatsScreen(
                 // 宽屏封顶并居中，避免分段控件被拉成一整条
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                     TimeControlBar(
-                        modifier = Modifier.widthIn(max = if (isWide) 760.dp else 560.dp),
+                        // 大标题下补 8dp 呼吸；底部收 4dp 让卡片贴近（并入日期行触控区留白）
+                        modifier = Modifier
+                            .padding(top = 8.dp)
+                            .layout { measurable, constraints ->
+                                val placeable = measurable.measure(constraints)
+                                layout(placeable.width, placeable.height - 4.dp.roundToPx()) { placeable.place(0, 0) }
+                            }
+                            .widthIn(max = if (isWide) 760.dp else 560.dp),
                         compact = isWide,
                         dimension = dimension,
                         periodTitle = periodTitle,
                         rangeText = rangeText,
-                        isCurrentPeriod = isCurrentPeriod,
                         onPrev = {
                             when (dimension) {
                                 StatsDimension.WEEK -> viewModel.prevWeek()
@@ -240,31 +267,38 @@ fun StatsScreen(
                             }
                         },
                         onSelectDimension = viewModel::setDimension,
-                        onBackToNow = { viewModel.backToCurrentPeriod() },
                     )
                 }
             }
-            // ≥600dp（平板 / 横屏）概览与分类并排，趋势通栏；窄屏保持单列
-            if (isWide) {
-                item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        verticalAlignment = Alignment.Top,
-                    ) {
-                        Box(Modifier.weight(1f)) {
+            // 概览 / 分类 / 趋势随维度切换做「到达动画」：period/trend 由 viewModel 按
+            // dimension 派生，切段瞬间旧数据已不在，旧内容即逝、新内容按方向滑入淡入
+            item(key = "stats-cards") {
+                IjiSegmentedArrival(
+                    options = StatsDimension.entries.toList(),
+                    selected = dimension,
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (isWide) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                Box(Modifier.weight(1f)) {
+                                    OverviewCard(period) { showAiSummary = true }
+                                }
+                                Box(Modifier.weight(1f)) {
+                                    CategoryCardBlock(period, onNavigateCategory)
+                                }
+                            }
+                        } else {
                             OverviewCard(period) { showAiSummary = true }
-                        }
-                        Box(Modifier.weight(1f)) {
                             CategoryCardBlock(period, onNavigateCategory)
                         }
+                        TrendCard(viewModel, trend)
                     }
                 }
-            } else {
-                item { OverviewCard(period) { showAiSummary = true } }
-                item { CategoryCardBlock(period, onNavigateCategory) }
             }
-            item { TrendCard(viewModel, trend) }
         }
 
         IjiTopBar(
@@ -272,6 +306,20 @@ fun StatsScreen(
             scrollBehavior = scrollBehavior,
             onMineClick = onNavigateMine,
             title = "统计",
+            endAction = { backdropAlpha, shadowAlpha ->
+                // 翻离本期才出现（本期不占位），账单页「返回本月」同款圆钮
+                if (!isCurrentPeriod) {
+                    LiquidTopBarButton(
+                        icon = MiuixIcons.Reset,
+                        contentDescription = "回到本期",
+                        iconSize = IjiIconSize.Action,
+                        onClick = { viewModel.backToCurrentPeriod() },
+                        backdrop = topBarBackdrop,
+                        backdropAlpha = backdropAlpha,
+                        shadowAlpha = shadowAlpha,
+                    )
+                }
+            },
         )
     }
 
@@ -296,7 +344,7 @@ fun StatsScreen(
 }
 
 /**
- * 时间控制条：日期导航（‹ 2026年10月 ›）+ 维度分段（周 / 月 / 年）+ 回到本期。
+ * 时间控制条：维度分段（周 / 月 / 年）在上，日期导航（‹ 2026年10月 ›）在下；回到本期在顶栏。
  *
  * 维度切换与日期导航放在一起，避免「顶栏改维度、列表里改日期」两处操作互相看不见；
  * 维度切换会真正改变下方账本的口径（见 [StatsViewModel.periodStats]）。
@@ -307,11 +355,9 @@ private fun TimeControlBar(
     dimension: StatsDimension,
     periodTitle: String,
     rangeText: String,
-    isCurrentPeriod: Boolean,
     onPrev: () -> Unit,
     onNext: () -> Unit,
     onSelectDimension: (StatsDimension) -> Unit,
-    onBackToNow: () -> Unit,
     /** 宽屏单行：兼顾横屏（高度只有 360dp）与平板，避免两行控制条吃掉首屏 */
     compact: Boolean = false,
 ) {
@@ -329,12 +375,13 @@ private fun TimeControlBar(
             }
             Spacer(Modifier.weight(1f))
             DimensionSelector(dimension, onSelectDimension, Modifier.width(240.dp))
-            Spacer(Modifier.width(8.dp))
-            BackToNowText(isCurrentPeriod, onBackToNow)
         }
         return
     }
     Column(modifier.fillMaxWidth()) {
+        DimensionSelector(dimension, onSelectDimension, Modifier.fillMaxWidth())
+        // 上间隙 ≥ 下间隙：大字贴分段会头重脚轻
+        Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             NavArrow(isBack = true, onClick = onPrev)
             Column(
@@ -347,12 +394,6 @@ private fun TimeControlBar(
                 }
             }
             NavArrow(isBack = false, onClick = onNext)
-        }
-        Spacer(Modifier.height(10.dp))
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            DimensionSelector(dimension, onSelectDimension, Modifier.weight(1f))
-            Spacer(Modifier.width(8.dp))
-            BackToNowText(isCurrentPeriod, onBackToNow)
         }
     }
 }
@@ -384,19 +425,6 @@ private fun DimensionSelector(
         onSelect = onSelect,
         modifier = modifier,
         label = { it.label },
-    )
-}
-
-/** 常驻占位（不可用时置灰），避免出现/消失导致控制条跳动 */
-@Composable
-private fun BackToNowText(isCurrentPeriod: Boolean, onClick: () -> Unit) {
-    IjiTextAction(
-        text = "回到本期",
-        onClick = onClick,
-        enabled = !isCurrentPeriod,
-        // 禁用态整块转中性灰：留下淡蓝会看着像"可点但没反应"
-        color = if (isCurrentPeriod) TextSecondary else MaterialTheme.colorScheme.primary,
-        compact = true,
     )
 }
 
@@ -678,7 +706,6 @@ private fun CategoryCardBlock(
         byCategory = period.byCategory,
         byParentCategory = period.byParentCategory,
         categoryTotalCents = period.categoryExpenseCents,
-        netExpenseCents = period.expenseCents,
         onSelectCategory = { categoryId ->
             // 区间可能尚未就绪（首帧），此时不响应下钻
             period.range?.let { onNavigateCategory(categoryId, it.start, it.end) }
@@ -697,7 +724,6 @@ private fun CategoryCard(
     byCategory: List<CategoryStat>,
     byParentCategory: List<CategoryStat> = emptyList(),
     categoryTotalCents: Long,
-    netExpenseCents: Long,
     onSelectCategory: (String) -> Unit,
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
@@ -709,8 +735,6 @@ private fun CategoryCard(
     val canRegroup = byParentCategory.isNotEmpty() && byParentCategory.size != byCategory.size
     val stats = if (groupByParent && canRegroup) byParentCategory else byCategory
     val collapsible = stats.size > LEGEND_TOP
-    // 退款抵扣：分类合计（只含正向支出）会大于净支出，差额需要给用户一个解释
-    val refundCents = (categoryTotalCents - netExpenseCents).coerceAtLeast(0L)
     // 分类被区间筛掉后自动失效（不回写状态，切回来仍能保持选中）
     val effectiveSelectedId = selectedId?.takeIf { id -> stats.any { it.categoryId == id } }
     val toggleSelect: (String) -> Unit = { id -> selectedId = if (selectedId == id) null else id }
@@ -781,16 +805,6 @@ private fun CategoryCard(
                         selectedId = effectiveSelectedId,
                         onToggle = toggleSelect,
                         modifier = Modifier.weight(1f),
-                    )
-                }
-                if (refundCents > 0L) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        "退款抵扣 ${formatMoney(refundCents)}（净支出 ${formatMoney(netExpenseCents)}）",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary,
-                        modifier = Modifier.fillMaxWidth(),
-                        textAlign = TextAlign.Center,
                     )
                 }
                 AnimatedVisibility(
@@ -1078,83 +1092,43 @@ private fun CategoryDetailList(stats: List<CategoryStat>, onSelectCategory: (Str
     }
 }
 
+/** 趋势图展示的系列：只切换图表与数值口径，不影响任何聚合数据 */
+private enum class TrendSeries(val label: String) {
+    EXPENSE("支出"),
+    INCOME("收入"),
+}
+
 /**
- * 收支趋势卡：范围选择 + 双折线（Y 轴刻度 + 网格 + 对称面积）。
+ * 收支趋势卡：标题行系列切换（支出红柱 / 收入绿柱）+ 单系列柱状图。
  *
- * 范围是**独立**于上方当期的显式选择，卡内用「范围」标签标出，避免误以为跟着周/月/年走。
+ * 时间口径完全跟随顶部时间选择器（维度 + 日期导航），卡内不再有独立的范围选择；
+ * 系列切换兼作图例，不再单独画双系列图例。
  */
 @Composable
-private fun TrendCard(viewModel: StatsViewModel, trend: List<MonthStat>) {
-    val range by viewModel.trendRange.collectAsStateWithLifecycle()
-    // 点选的月份（null = 未选中）；数据换范围后旧下标可能越界，用 getOrNull 兜住
-    var selectedIndex by remember(trend) { mutableStateOf<Int?>(null) }
+private fun TrendCard(viewModel: StatsViewModel, trend: List<TrendBucket>) {
+    // 触摸所在的柱（null = 未触摸）：浮窗松手即收起，瞬态状态不需随数据重置
+    var scrubIndex by remember { mutableStateOf<Int?>(null) }
     var showTable by rememberSaveable { mutableStateOf(false) }
-    val focused = selectedIndex?.let { trend.getOrNull(it) }
+    var series by remember { mutableStateOf(TrendSeries.EXPENSE) }
     Card(
         modifier = Modifier.fillMaxWidth(),
         cornerRadius = Radius.sheet,
         colors = CardDefaults.defaultColors(MaterialTheme.colorScheme.surface),
     ) {
         Column(Modifier.padding(16.dp)) {
-            Text("收支趋势", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(10.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("范围", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                Spacer(Modifier.width(8.dp))
-                IjiSegmentedRow(
-                    options = TrendRange.entries.toList(),
-                    selected = range,
-                    onSelect = { viewModel.setTrendRange(it) },
-                    modifier = Modifier.weight(1f),
-                    textStyle = MaterialTheme.typography.bodySmall,
-                    label = { it.label },
-                )
-            }
-            Spacer(Modifier.height(12.dp))
-            // 实线 / 虚线是颜色之外的第二编码：色盲用户也能区分两条线
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                LegendLine(MiuixPrimary, dashed = false)
-                Spacer(Modifier.width(6.dp))
-                Text("支出", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                Spacer(Modifier.width(14.dp))
-                LegendLine(IncomeGreen, dashed = true)
-                Spacer(Modifier.width(6.dp))
-                Text("收入", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-            }
-            Spacer(Modifier.height(10.dp))
-            if (focused != null) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(Radius.xxl))
-                        .background(MiuixPrimary.copy(alpha = 0.08f))
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                ) {
-                    Text(
-                        "${focused.month.monthValue}月",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        "支出 ${formatMoney(focused.expenseCents)}",
-                        style = MaterialTheme.typography.bodySmall,
-                        // 全局约定：消费红色
-                        color = ExpenseAmount,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        "收入 ${formatMoney(focused.incomeCents)}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = IncomeGreen,
-                    )
-                }
-            } else {
                 Text(
-                    "点击折线数据点查看当月数值",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary,
+                    "收支趋势",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+                IjiSegmentedRow(
+                    options = TrendSeries.entries.toList(),
+                    selected = series,
+                    onSelect = { series = it },
+                    modifier = Modifier.width(132.dp),
+                    label = { it.label },
                 )
             }
             Spacer(Modifier.height(12.dp))
@@ -1163,30 +1137,27 @@ private fun TrendCard(viewModel: StatsViewModel, trend: List<MonthStat>) {
                     modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    StateView(state = ContentState.Empty("该范围暂无数据"))
-                    if (range != TrendRange.LAST6) {
-                        IjiTextAction(
-                            text = "看近 6 月",
-                            onClick = { viewModel.setTrendRange(TrendRange.LAST6) },
-                        )
-                    }
+                    StateView(state = ContentState.Empty("该时段暂无数据"))
                 }
             } else {
-                val expenseTotal = trend.sumOf { it.expenseCents }
-                val incomeTotal = trend.sumOf { it.incomeCents }
-                // 切换范围时交叉淡入（200ms），避免折线「瞬移」；只做淡入淡出，
+                // 切换周期 / 系列时交叉淡入（200ms），避免柱体「瞬移」；只做淡入淡出，
                 // 不加位移，避免与页面滚动方向冲突
-                Crossfade(targetState = trend, animationSpec = tween(200), label = "trendChart") { data ->
-                    MonthLineChart(
+                Crossfade(targetState = series to trend, animationSpec = tween(200), label = "trendChart") { (current, data) ->
+                    // 合计按出场/入场面各自的系列算：淡入期间新旧两帧并存，用外层状态会串数字
+                    val currentTotal = data.sumOf {
+                        if (current == TrendSeries.EXPENSE) it.expenseCents else it.incomeCents
+                    }
+                    MonthBarChart(
                         stats = data,
-                        selectedIndex = selectedIndex?.takeIf { it in data.indices },
-                        onSelect = { index -> selectedIndex = if (selectedIndex == index) null else index },
+                        series = current,
+                        selectedIndex = scrubIndex?.takeIf { it in data.indices },
+                        onSelect = { index -> scrubIndex = index },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(200.dp)
                             .semantics {
-                                contentDescription = "收支趋势折线图，支出合计 ${formatMoney(expenseTotal)}，" +
-                                    "收入合计 ${formatMoney(incomeTotal)}；点击数据点可查看单月数值"
+                                contentDescription = "收支趋势柱状图，当前展示${current.label}，" +
+                                    "合计 ${formatMoney(currentTotal)}；触摸或按住左右拖动可查看各时段数值"
                             },
                     )
                 }
@@ -1209,27 +1180,12 @@ private fun TrendCard(viewModel: StatsViewModel, trend: List<MonthStat>) {
     }
 }
 
-/** 图例线段：实线=支出、虚线=收入（颜色之外的第二编码） */
-@Composable
-private fun LegendLine(color: Color, dashed: Boolean) {
-    Canvas(Modifier.size(16.dp, 10.dp)) {
-        val y = size.height / 2f
-        val stroke = 2.dp.toPx()
-        if (dashed) {
-            drawLine(color, Offset(0f, y), Offset(size.width * 0.42f, y), strokeWidth = stroke, cap = StrokeCap.Round)
-            drawLine(color, Offset(size.width * 0.62f, y), Offset(size.width, y), strokeWidth = stroke, cap = StrokeCap.Round)
-        } else {
-            drawLine(color, Offset(0f, y), Offset(size.width, y), strokeWidth = stroke, cap = StrokeCap.Round)
-        }
-    }
-}
-
 /** 趋势数据的文本等价物（读屏 / 要精确数字时用） */
 @Composable
-private fun TrendDataTable(trend: List<MonthStat>) {
+private fun TrendDataTable(trend: List<TrendBucket>) {
     Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-            Text("月份", style = MaterialTheme.typography.bodySmall, color = TextSecondary, modifier = Modifier.width(68.dp))
+            Text("时间", style = MaterialTheme.typography.bodySmall, color = TextSecondary, modifier = Modifier.width(68.dp))
             Text(
                 "支出",
                 style = MaterialTheme.typography.bodySmall,
@@ -1248,7 +1204,7 @@ private fun TrendDataTable(trend: List<MonthStat>) {
         trend.forEach { stat ->
             Row(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                 Text(
-                    "${stat.month.year}/${stat.month.monthValue}",
+                    stat.label,
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.width(68.dp),
                 )
@@ -1273,32 +1229,40 @@ private fun TrendDataTable(trend: List<MonthStat>) {
 }
 
 /**
- * 月度收支趋势折线图。
+ * 收支趋势柱状图（单系列：支出红柱 / 收入绿柱，量级按当前系列重新标定）。
  *
- * - 左侧刻度（max / 中值 / 0）+ 水平网格，解决「旧图没有量级参照」的问题；
- * - 支出、收入都带**对称**的渐变面积，避免只有支出被强调；
- * - 数据点保留，月份标签按密度抽稀（>12 个月只留首/中/末）。
+ * - 触摸即出浮窗读数，按住左右拖动沿柱连续切换，松手收起；
+ * - 左侧刻度（max / 中值 / 0）+ 水平网格；触摸期间选中的柱画参考线、其余压暗；
+ * - 标签按密度抽稀（>12 个只留首/中/末）。
  */
 @Composable
-private fun MonthLineChart(
-    stats: List<MonthStat>,
+private fun MonthBarChart(
+    stats: List<TrendBucket>,
+    series: TrendSeries,
     selectedIndex: Int?,
-    onSelect: (Int) -> Unit,
+    onSelect: (Int?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (stats.isEmpty()) return
-    val max = maxOf(
-        stats.maxOf { it.expenseCents },
-        stats.maxOf { it.incomeCents },
-        0L,
-    ).coerceAtLeast(1L)
+    val max = stats.maxOf { if (series == TrendSeries.EXPENSE) it.expenseCents else it.incomeCents }
+        .coerceAtLeast(1L)
     // Canvas 的 DrawScope 取不到 MaterialTheme，颜色先在这里解析
     val gridColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
     val guideColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.22f)
-    val expenseColor = MiuixPrimary
-    val incomeColor = IncomeGreen
-    // 收入用虚线：颜色之外的第二编码，色盲也能区分两条线
-    val incomeDash = PathEffect.dashPathEffect(floatArrayOf(10f, 8f))
+    val barColor = if (series == TrendSeries.EXPENSE) ExpenseAmount else IncomeGreen
+    val textMeasurer = rememberTextMeasurer()
+    // 浮窗文字样式：颜色在组合期解析（Canvas 的 DrawScope 取不到 MaterialTheme）
+    val tooltipTitleStyle = TextStyle(
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Medium,
+        color = MaterialTheme.colorScheme.onSurface,
+    )
+    val tooltipValueStyle = TextStyle(
+        fontSize = 12.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = barColor,
+    )
+    val tooltipBg = MaterialTheme.colorScheme.surface
 
     Column(modifier) {
         Row(Modifier.weight(1f)) {
@@ -1317,27 +1281,32 @@ private fun MonthLineChart(
                 Modifier
                     .weight(1f)
                     .fillMaxHeight()
-                    // 点按换算成最近的数据点：x / 步长 四舍五入
+                    // 触摸即出浮窗、按住拖动沿柱连续切换；消费事件避免外层列表同时滚动
                     .pointerInput(stats.size) {
-                        detectTapGestures { offset ->
-                            val last = stats.lastIndex
-                            if (last <= 0) {
-                                onSelect(0)
-                                return@detectTapGestures
+                        val slot = (size.width / stats.size.toFloat()).takeIf { it > 0f }
+                        fun bucketAt(x: Float) = (x / (slot ?: Float.MAX_VALUE)).toInt().coerceIn(0, stats.lastIndex)
+                        awaitEachGesture {
+                            val down = awaitFirstDown()
+                            onSelect(bucketAt(down.position.x))
+                            try {
+                                drag(down.id) { change ->
+                                    if (!change.isConsumed) {
+                                        onSelect(bucketAt(change.position.x))
+                                        change.consume()
+                                    }
+                                }
+                            } finally {
+                                // 松手 / 手势被打断都收起浮窗
+                                onSelect(null)
                             }
-                            val step = size.width / last.toFloat()
-                            onSelect((offset.x / step).roundToInt().coerceIn(0, last))
                         }
                     },
             ) {
                 val w = size.width
                 val h = size.height
-                val stepX = w / (stats.size - 1).coerceAtLeast(1)
-
-                fun points(selector: (MonthStat) -> Long) = stats.mapIndexed { index, stat ->
-                    val value = selector(stat).toFloat() / max * h
-                    Offset(index * stepX, (h - value).coerceIn(0f, h))
-                }
+                val slot = w / stats.size
+                val barWidth = slot * 0.55f
+                val corner = (barWidth / 2f).coerceAtMost(4.dp.toPx())
 
                 // 网格：0 / 中值 / 峰值三条，与左侧刻度对齐
                 listOf(0f, 0.5f, 1f).forEach { fraction ->
@@ -1350,34 +1319,9 @@ private fun MonthLineChart(
                     )
                 }
 
-                val expenses = points { it.expenseCents }
-                val incomes = points { it.incomeCents }
-
-                fun areaPath(points: List<Offset>) = Path().apply {
-                    moveTo(points.first().x, h)
-                    points.forEach { lineTo(it.x, it.y) }
-                    lineTo(points.last().x, h)
-                    close()
-                }
-
-                drawPath(
-                    areaPath(expenses),
-                    brush = Brush.verticalGradient(
-                        0f to expenseColor.copy(alpha = 0.16f),
-                        1f to Color.Transparent,
-                    ),
-                )
-                drawPath(
-                    areaPath(incomes),
-                    brush = Brush.verticalGradient(
-                        0f to incomeColor.copy(alpha = 0.12f),
-                        1f to Color.Transparent,
-                    ),
-                )
-
-                // 选中月份的竖向参考线，压在折线下方
+                // 选中时段的竖向参考线，压在柱体下方
                 selectedIndex?.let { index ->
-                    val x = index * stepX
+                    val x = (index + 0.5f) * slot
                     drawLine(
                         color = guideColor,
                         start = Offset(x, 0f),
@@ -1386,31 +1330,54 @@ private fun MonthLineChart(
                     )
                 }
 
-                (0 until expenses.lastIndex).forEach { i ->
-                    drawLine(expenseColor, expenses[i], expenses[i + 1], strokeWidth = 2.5.dp.toPx())
-                }
-                (0 until incomes.lastIndex).forEach { i ->
-                    drawLine(
-                        color = incomeColor,
-                        start = incomes[i],
-                        end = incomes[i + 1],
-                        strokeWidth = 2.5.dp.toPx(),
-                        pathEffect = incomeDash,
+                stats.forEachIndexed { index, stat ->
+                    val value = if (series == TrendSeries.EXPENSE) stat.expenseCents else stat.incomeCents
+                    val barHeight = (value.toFloat() / max * h).coerceIn(0f, h)
+                    if (barHeight <= 0f) return@forEachIndexed
+                    val dimmed = selectedIndex != null && index != selectedIndex
+                    drawPath(
+                        barPath(
+                            left = (index + 0.5f) * slot - barWidth / 2f,
+                            baseline = h,
+                            width = barWidth,
+                            height = barHeight,
+                            corner = corner,
+                        ),
+                        color = barColor.copy(alpha = if (dimmed) 0.5f else 1f),
                     )
                 }
-                expenses.forEachIndexed { index, point ->
-                    drawCircle(
-                        expenseColor,
-                        if (index == selectedIndex) 5.dp.toPx() else 3.5.dp.toPx(),
-                        point,
+
+                // 浮窗：白底圆角 + 完整时间 + 当系列数值，跟随触摸的柱；顶上放不下就贴顶
+                selectedIndex?.let { index ->
+                    val stat = stats[index]
+                    val value = if (series == TrendSeries.EXPENSE) stat.expenseCents else stat.incomeCents
+                    val title = textMeasurer.measure(stat.detail, tooltipTitleStyle)
+                    val valueText = textMeasurer.measure("${series.label} ${formatMoney(value)}", tooltipValueStyle)
+                    val padH = 8.dp.toPx()
+                    val padV = 6.dp.toPx()
+                    val lineGap = 2.dp.toPx()
+                    val boxW = maxOf(title.size.width, valueText.size.width) + padH * 2
+                    val boxH = title.size.height + lineGap + valueText.size.height + padV * 2
+                    val centerX = (index + 0.5f) * slot
+                    val boxX = (centerX - boxW / 2f).coerceIn(0f, w - boxW)
+                    val barTop = h - (value.toFloat() / max * h).coerceIn(0f, h)
+                    val boxY = (barTop - boxH - 6.dp.toPx()).coerceAtLeast(0f)
+                    val corner = Radius.sm.toPx()
+
+                    drawRoundRect(
+                        color = Color.Black.copy(alpha = 0.10f),
+                        topLeft = Offset(boxX, boxY + 2.dp.toPx()),
+                        size = Size(boxW, boxH),
+                        cornerRadius = CornerRadius(corner),
                     )
-                }
-                incomes.forEachIndexed { index, point ->
-                    drawCircle(
-                        incomeColor,
-                        if (index == selectedIndex) 5.dp.toPx() else 3.5.dp.toPx(),
-                        point,
+                    drawRoundRect(
+                        color = tooltipBg,
+                        topLeft = Offset(boxX, boxY),
+                        size = Size(boxW, boxH),
+                        cornerRadius = CornerRadius(corner),
                     )
+                    drawText(title, topLeft = Offset(boxX + padH, boxY + padV))
+                    drawText(valueText, topLeft = Offset(boxX + padH, boxY + padV + title.size.height + lineGap))
                 }
             }
         }
@@ -1422,14 +1389,14 @@ private fun MonthLineChart(
         }
         Row(Modifier.fillMaxWidth()) {
             Spacer(Modifier.width(58.dp))
-            // 标签中心必须落在数据点上（i / (n-1) 比例）。用 SpaceBetween 会让首尾标签
-            // 各向内偏半个标签宽，看起来浮在数据点旁边而不是在正下方。
+            // 标签中心必须落在柱子的槽位中心（(i + 0.5) / n 比例）。用 SpaceBetween 会让首尾
+            // 标签各向内偏半个标签宽，看起来浮在柱子旁边而不是在正下方。
             Layout(
                 modifier = Modifier.weight(1f),
                 content = {
                     labelIndices.forEach { index ->
                         Text(
-                            "${stats[index].month.monthValue}月",
+                            stats[index].label,
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary,
                             textAlign = TextAlign.Center,
@@ -1438,7 +1405,7 @@ private fun MonthLineChart(
                 },
             ) { measurables, constraints ->
                 val width = constraints.maxWidth
-                val step = width / (stats.size - 1).coerceAtLeast(1).toFloat()
+                val slot = width / stats.size.toFloat()
                 val placeables = measurables.map { it.measure(Constraints()) }
                 val labelHeight = placeables.maxOfOrNull { it.height } ?: 0
                 layout(width, labelHeight) {
@@ -1446,7 +1413,7 @@ private fun MonthLineChart(
                         // 首尾标签允许溢出画布半个标签宽（左右各落在刻度列 / 卡片内边距里），
                         // 换来的才是中心精确对齐
                         placeable.place(
-                            (labelIndices[i] * step - placeable.width / 2f).roundToInt(),
+                            ((labelIndices[i] + 0.5f) * slot - placeable.width / 2f).roundToInt(),
                             0,
                         )
                     }
@@ -1456,18 +1423,29 @@ private fun MonthLineChart(
     }
 }
 
+/** 柱体路径：顶部圆角、底部平落在 0 轴（drawRoundRect 没法只圆上边） */
+private fun barPath(left: Float, baseline: Float, width: Float, height: Float, corner: Float): Path = Path().apply {
+    val r = corner.coerceAtMost(width / 2f).coerceAtMost(height)
+    moveTo(left, baseline)
+    lineTo(left, baseline - height + r)
+    quadraticTo(left, baseline - height, left + r, baseline - height)
+    lineTo(left + width - r, baseline - height)
+    quadraticTo(left + width, baseline - height, left + width, baseline - height + r)
+    lineTo(left + width, baseline)
+    close()
+}
+
 /** 占比取整：整数除法会系统性偏小（多行相加明显不到 100%），这里四舍五入 */
 private fun percentOf(value: Long, total: Long): Long =
     if (total <= 0L) 0L else (value * 100.0 / total).roundToInt().toLong()
 
-/** 图表刻度用的紧凑金额：¥1.2万 / ¥3,200（符号跟随账本币种，「万」只是数量级） */
+/** 图表刻度用的紧凑金额：1.2万 / 3,200（不带币种符号，「万」只是数量级） */
 private fun compactMoney(cents: Long): String {
-    val symbol = CurrencyDisplay.current.symbol
     val yuan = abs(cents) / 100.0
     return when {
-        yuan >= 10_000 -> "$symbol${"%.1f".format(yuan / 10_000)}万"
-        yuan >= 1_000 -> "$symbol${"%,.0f".format(yuan)}"
-        else -> "$symbol${yuan.roundToInt()}"
+        yuan >= 10_000 -> "${"%.1f".format(yuan / 10_000)}万"
+        yuan >= 1_000 -> "${"%,.0f".format(yuan)}"
+        else -> "${yuan.roundToInt()}"
     }
 }
 

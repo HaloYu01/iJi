@@ -43,6 +43,10 @@ object A11ySelfHeal {
      *
      * 返回 true 只表示**写入成功**，不表示系统已经绑定；
      * 是否真的跑起来要用 [waitUntilRunning] 确认。
+     *
+     * 关键在「先摘再挂」：开关还在列表里、服务却没跑（被加速冻结、进程僵死）时，
+     * 单纯重复写入不会让系统重新 bind，必须先把本服务从列表移除、等一拍、再挂回去，
+     * 系统才会把它当成一次新的启用事件（钱迹 `SecureSettingsA11y` 的同一做法）。
      */
     fun enable(context: Context): Boolean {
         if (!canWrite(context)) {
@@ -50,12 +54,29 @@ object A11ySelfHeal {
             return false
         }
         val component = PaymentAccessibilityStatus.serviceComponent(context).flattenToString()
-        val current = runCatching {
-            Settings.Secure.getString(context.contentResolver, KEY_ENABLED_SERVICES)
-        }.getOrNull()
-        // 复用 Shizuku 路径的追加逻辑：已在列表里就原样返回，不重复不覆盖
-        val target = AccessibilityShortcutHelper.appendService(current, component)
         return runCatching {
+            val current = Settings.Secure.getString(
+                context.contentResolver,
+                KEY_ENABLED_SERVICES,
+            )
+            val listed = current.orEmpty()
+                .split(':')
+                .any { it.equals(component, ignoreCase = true) }
+            if (listed && !PaymentAccessibilityStatus.isRunning(context)) {
+                Settings.Secure.putString(
+                    context.contentResolver,
+                    KEY_ENABLED_SERVICES,
+                    AccessibilityShortcutHelper.removeService(current, component),
+                )
+                AutoDiag.log(context, "heal", "rebind: removed self")
+                Thread.sleep(1000L)
+            }
+            // 重新读一次：等待期间系统可能改写列表，不能拿移除前的旧值拼接
+            val latest = Settings.Secure.getString(
+                context.contentResolver,
+                KEY_ENABLED_SERVICES,
+            )
+            val target = AccessibilityShortcutHelper.appendService(latest, component)
             Settings.Secure.putString(context.contentResolver, KEY_ENABLED_SERVICES, target)
             Settings.Secure.putInt(context.contentResolver, KEY_ACCESSIBILITY_ENABLED, 1)
             AutoDiag.log(context, "heal", "put ok uses=${target.split(':').size}")
@@ -70,8 +91,9 @@ object A11ySelfHeal {
     /**
      * 写回后系统绑定有延迟（钱迹等 1s + 2s），这里轮询到真的跑起来为止。
      * 超时就返回 false，由调用方回落到「跳系统设置」。
+     * 默认 4s：先摘再挂本身要占 1s，再给系统 2~3s 重新绑定。
      */
-    fun waitUntilRunning(context: Context, timeoutMs: Long = 2500L): Boolean {
+    fun waitUntilRunning(context: Context, timeoutMs: Long = 4000L): Boolean {
         val deadline = System.currentTimeMillis() + timeoutMs
         while (System.currentTimeMillis() < deadline) {
             if (PaymentAccessibilityStatus.isRunning(context)) return true

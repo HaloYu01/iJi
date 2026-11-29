@@ -29,18 +29,36 @@ data class ChangelogEntry(
 /** 更新日志：由新到旧。第一条必须对应当前 versionName（见 [changelogOf]）。 */
 val changelogData: List<ChangelogEntry> = listOf(
     ChangelogEntry(
-        version = "v1.0.1",
-        date = "2026-11-13",
+        version = "v1.0.4",
+        date = "2026-11-30",
         items = listOf(
-            "兼容Android 11，无实况通知发送普通通知",
-            "修复引导配置页面bug",
-            "预算默认不配置，概览卡显示「未配置预算」",
-            "删除非必要的toast提示",
-            "修复下拉菜单不能连续点击的问题",
-            "新增添加分类颜色设置",
-            "资产账户详情页的账单可以点开查看详情并编辑",
-            "加入全自动记账，并重构自动记账ui",
-            "优化无障碍功能开启和保活策略",
+            "开启自动记账总闸前加入自检弹窗",
+            "重构账单详情页面，优化编辑的便捷程度",
+            "每日收/支标注改为 +/- 符号",
+            "周开始日新增周六选项，日历、统计与周预算同步生效",
+            "导入账单支持多种类型",
+            "修复黑暗模式下部分显示异常问题",
+            "优化分段选择器动画特效",
+            "分类颜色新增柔化颜色",
+            "优化部分页面ui",
+            "修复日历页滑动卡顿问题",
+            "更新桌面长按图标",
+            "退款功能采用了新模型及ui",
+        ),
+    ),
+    ChangelogEntry(
+        version = "v1.0.3",
+        date = "2026-11-19",
+        items = listOf(
+            "Android11及以上机型均可正常接收记账通知",
+            "首次引导中的配置现在可以正确保存",
+            "预算改为按需设置，未配置时概览卡会明确提示",
+            "移除了多余的弹出提示，记账过程更安静",
+            "下拉菜单支持连续展开和收起",
+            "分类支持自定义颜色，账单更容易辨认",
+            "资产账户中的账单可直接查看详情并编辑",
+            "全自动记账上线，自动记账界面同步重做",
+            "无障碍服务开启和后台保活更稳定",
         ),
     ),
     ChangelogEntry(
@@ -52,7 +70,7 @@ val changelogData: List<ChangelogEntry> = listOf(
     ),
     ChangelogEntry(
         version = "v0.0.1 Beta → v0.9.8 Beta",
-        date = "2026-07-16 ~ 2026-11-03",
+        date = "2026-08-16 ~ 2026-11-03",
         items = listOf(
             "从零搭建本地记账：记一笔、账单列表、账户与分类管理",
             "统计、日历、账本三页重构，统一折叠顶栏与液态玻璃底栏",
@@ -221,7 +239,7 @@ val licenseGroups: List<LicenseGroup> = listOf(
         items = listOf(
             OpenSourceItem(
                 "OkHttp", "Square", "Apache-2.0",
-                "依赖：AI 记账、WebDAV 网盘备份与应用内更新的网络层",
+                "依赖：AI 配置、WebDAV 网盘备份与应用内更新的网络层",
                 "https://square.github.io/okhttp/",
             ),
             OpenSourceItem(

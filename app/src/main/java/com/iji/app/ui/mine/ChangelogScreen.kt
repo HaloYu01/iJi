@@ -154,9 +154,10 @@ private fun ChangelogEntryCard(
                         // 列表符号与正文分列：折行时文字仍对齐在符号右侧，不会缩进回左边缘
                         Row {
                             Text(
-                                text = "·",
+                                text = "•",
                                 fontSize = 14.sp,
                                 lineHeight = 21.sp,
+                                fontWeight = FontWeight.Black,
                                 color = TextSecondary,
                                 modifier = Modifier.width(14.dp),
                             )

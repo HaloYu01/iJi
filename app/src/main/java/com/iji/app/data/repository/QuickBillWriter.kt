@@ -1,7 +1,10 @@
 package com.iji.app.data.repository
 
+import android.content.Context
+import com.iji.app.accessibility.CapturePreferences
 import com.iji.app.ai.BillDraft
 import com.iji.app.data.db.DbProvider
+import com.iji.app.data.model.RecordSource
 import com.iji.app.data.model.Transaction
 import com.iji.app.data.model.TransactionType
 import java.time.LocalDate
@@ -16,11 +19,27 @@ import java.time.LocalDate
 object QuickBillWriter {
 
     /**
+     * 识别类入口的记录方式：全自动工作流落 [RecordSource.AUTO]，其余（主动识屏 / 截屏）落
+     * [RecordSource.SEMI_AUTO]。识别本身没法反推是谁发起的，只能看当前工作流。
+     */
+    fun sourceOf(context: Context): RecordSource =
+        if (CapturePreferences.workflow(context) == CapturePreferences.WORKFLOW_AUTO) {
+            RecordSource.AUTO
+        } else {
+            RecordSource.SEMI_AUTO
+        }
+
+    /**
      * @param drafts 悬浮窗里勾选待记的草稿
      * @param ledgerId 写进哪本账（取当前账本，见 [LedgerSelection]）
+     * @param source 记录方式，见 [sourceOf]
      * @return 实际写入成功的笔数；单笔失败不影响其他笔
      */
-    suspend fun addDrafts(drafts: List<BillDraft>, ledgerId: String): Int {
+    suspend fun addDrafts(
+        drafts: List<BillDraft>,
+        ledgerId: String,
+        source: RecordSource = RecordSource.SEMI_AUTO,
+    ): Int {
         if (drafts.isEmpty()) return 0
         val db = DbProvider.database
         val transactions = TransactionRepository(db.transactionDao())
@@ -46,6 +65,7 @@ object QuickBillWriter {
                         ledgerId = ledgerId,
                         // 全自动会把立减/抵扣归集到 discountCents（半自动默认 0）
                         discountCents = draft.discountCents,
+                        recordSource = source,
                     ),
                 )
             }.onSuccess { written++ }
@@ -76,6 +96,8 @@ object QuickBillWriter {
         excludeFromBudget: Boolean,
         /** 当天的第几分钟；-1 = 只记到天（默认） */
         minuteOfDay: Int = -1,
+        /** 记录方式，见 [sourceOf] */
+        source: RecordSource = RecordSource.SEMI_AUTO,
     ): Boolean {
         if (amountCents == 0L) return false
         val db = DbProvider.database
@@ -98,6 +120,7 @@ object QuickBillWriter {
                     excludeFromBudget = excludeFromBudget,
                     transferToAccount = transferToAccount,
                     minuteOfDay = minuteOfDay,
+                    recordSource = source,
                 ),
             )
             true

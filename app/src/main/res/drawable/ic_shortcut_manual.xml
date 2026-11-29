@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 桌面不给底纹：自带主色圆角底，白色图形按 24 网格缩放进中心 56 见方 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FF2177E8"
+        android:pathData="M34,4h40a30,30 0 0 1 30,30v40a30,30 0 0 1 -30,30h-40a30,30 0 0 1 -30,-30v-40a30,30 0 0 1 30,-30z" />
+    <group
+        android:scaleX="2.3333333"
+        android:scaleY="2.3333333"
+        android:translateX="26"
+        android:translateY="26">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M3,17.25V21h3.75L17.81,9.94l-3.75,-3.75L3,17.25zM20.71,7.04c0.39,-0.39 0.39,-1.02 0,-1.41l-2.34,-2.34c-0.39,-0.39 -1.02,-0.39 -1.41,0l-1.83,1.83 3.75,3.75 1.83,-1.83z" />
+    </group>
+</vector>

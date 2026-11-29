@@ -2,6 +2,7 @@ package com.iji.app.accessibility
 
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.ComponentName
+import com.google.android.accessibility.selecttospeak.SelectToSpeakService
 import android.content.Context
 import android.content.Intent
 import android.provider.Settings
@@ -19,10 +20,10 @@ import android.view.accessibility.AccessibilityManager
  */
 object PaymentAccessibilityStatus {
 
-    /** 目标服务组件名，形如 `com.iji.app/.accessibility.PaymentNotifyAccessibilityService` */
+    /** 目标服务组件名，形如 `com.iji.app/.accessibility.SelectToSpeakService` */
     fun serviceComponent(context: Context): ComponentName = ComponentName(
         context.packageName,
-        PaymentNotifyAccessibilityService::class.java.name,
+        SelectToSpeakService::class.java.name,
     )
 
     fun isEnabled(context: Context): Boolean {
@@ -70,38 +71,4 @@ object PaymentAccessibilityStatus {
         }
         return runCatching { context.startActivity(intent); true }.getOrDefault(false)
     }
-
-    /**
-     * 系统「音量键快捷键」当前绑定的目标服务。这个快捷键是全局唯一的，
-     * 常被别的应用占用；占用时按住音量键唤起的是那个应用，本服务一次都不会被启动。
-     */
-    fun shortcutTarget(context: Context): String? = runCatching {
-        Settings.Secure.getString(context.contentResolver, KEY_SHORTCUT_TARGET)
-    }.getOrNull()
-
-    /** 音量键快捷键是否指向本 App 的音量键识屏服务 */
-    fun isVolumeShortcutBound(context: Context): Boolean {
-        val expected = ComponentName(
-            context.packageName,
-            VolumeKeyCaptureService::class.java.name,
-        ).flattenToString()
-        val targets = shortcutTarget(context).orEmpty()
-        if (targets.isBlank()) return false
-        // 与 ENABLED_ACCESSIBILITY_SERVICES 一致：部分 ROM 会以 ':' 分隔多个目标
-        val splitter = TextUtils.SimpleStringSplitter(':')
-        splitter.setString(targets)
-        return splitter.any { it.equals(expected, ignoreCase = true) }
-    }
-
-    /**
-     * 打开系统无障碍设置，让用户为本服务开启「音量键快捷方式」。
-     *
-     * 刻意不跳 `android.settings.ACCESSIBILITY_SHORTCUT_SETTINGS`：真机（HyperOS）上这个
-     * action 虽能 resolve 到 `AccessibilityEditShortcutsActivity`，但缺必要 extra 时隐式启动
-     * 不显示任何页面、显式启动会落到「无障碍功能菜单」，比通用页更难找到目标。
-     * 通用无障碍页各 ROM 都有，配合页面里的操作文案即可定位到本服务的快捷方式开关。
-     */
-    fun openShortcutSettings(context: Context): Boolean = openSettings(context)
-
-    private const val KEY_SHORTCUT_TARGET = "accessibility_shortcut_target_service"
 }

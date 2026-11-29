@@ -196,6 +196,35 @@ class BackupRepositoryTest {
     }
 
     @Test
+    fun parseBackupJson_keepsRefundedCents() {
+        // 退款挂在账单上（净额口径）：丢了它，恢复后统计/预算会把已退的钱重新计回支出
+        val src = listOf(
+            Transaction(
+                id = 0L, type = TransactionType.EXPENSE, categoryId = "food",
+                amountCents = 100_00, note = "晚餐", account = "微信",
+                date = LocalDate.parse("2026-11-29"),
+                refundedCents = 25_00,
+            ),
+        )
+        val (txs, failed) = repo.parseBackupJson(repo.toBackupJson(src))
+        assertEquals(0, failed)
+        assertEquals(25_00L, txs[0].refundedCents)
+    }
+
+    @Test
+    fun parseBackupJson_legacyWithoutRefundedDefaultsToZero() {
+        // 旧版本备份没有 refundedCents 字段：解析为 0，不能抛错或丢账单
+        val json = """
+            [{"date":"2026-11-29","type":"EXPENSE","categoryId":"food","amountCents":10000,
+              "note":"","account":"微信","tags":[]}]
+        """.trimIndent()
+        val (txs, failed) = repo.parseBackupJson(json)
+        assertEquals(0, failed)
+        assertEquals(1, txs.size)
+        assertEquals(0L, txs[0].refundedCents)
+    }
+
+    @Test
     fun parseBackupJson_emptyInput() {
         val (txs, failed) = repo.parseBackupJson("")
         assertTrue(txs.isEmpty())

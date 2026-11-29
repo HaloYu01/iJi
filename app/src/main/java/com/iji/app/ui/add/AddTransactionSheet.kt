@@ -50,6 +50,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import com.iji.app.ui.components.IjiDialog
+import com.iji.app.ui.components.IjiSegmentedContent
 import com.iji.app.ui.components.IjiSegmentedRow
 import com.iji.app.ui.components.IjiSwitchRow
 import com.iji.app.ui.components.RegisterOverlayBackLayer
@@ -64,7 +65,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -96,7 +96,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.iji.app.MainViewModel
 import com.iji.app.data.model.Category
-import com.iji.app.data.model.CurrencyDisplay
 import com.iji.app.data.model.PaymentSplit
 import com.iji.app.data.model.TransactionType
 import com.iji.app.data.repository.CategoryCatalog
@@ -106,10 +105,10 @@ import com.iji.app.data.repository.TemplateRepository
 import com.iji.app.data.repository.TransactionTemplate
 import com.iji.app.ui.components.CategoryIconImage
 import com.iji.app.ui.components.formatMoney
+import com.iji.app.ui.components.preloadCategoryIcon
 import com.iji.app.ui.components.parseCents
 import com.iji.app.ui.components.sanitizeAmountInput
 import com.iji.app.ui.components.AccountIconImage
-import com.iji.app.ui.theme.DividerGray
 import com.iji.app.ui.theme.ExpenseAmount
 
 import com.iji.app.ui.theme.IjiIconSize
@@ -145,6 +144,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.iji.app.ui.util.ijiFormFillColor
 import com.iji.app.ui.util.sharedMainViewModel
 
 /** 编辑日期 / 时间的 Saver：旋转或进程重建后不丢用户所选时间 */
@@ -198,8 +198,7 @@ private object AddBillDraft {
     /**
      * 草稿快照。分两组：
      * - **填写内容**：用户敲进去的数据（金额 / 分类 / 备注 / 日期 / 账户 / 标签 / 拆分 …）；
-     * - **面板展开 / 开关状态**：决定重新打开时面板长什么样（二级分类是否展开、优惠区是否打开、
-     *   退款 / 标签 chip 是否点亮）。
+     * - **面板展开 / 开关状态**：决定重新打开时面板长什么样（二级分类是否展开、优惠 / 标签 chip 是否点亮）。
      */
     data class Draft(
         // ── 填写内容 ──
@@ -225,7 +224,6 @@ private object AddBillDraft {
         val excludeFromBudget: Boolean,
         val attachments: List<String>,
         // ── 面板展开 / 开关状态 ──
-        val refund: Boolean,
         val discountOn: Boolean,
         val tagPicked: Boolean,
         /** 展开中的一级分类 id；null = 全部收起 */
@@ -257,7 +255,6 @@ private object AddBillDraft {
         put("exStats", d.excludeFromStats)
         put("exBudget", d.excludeFromBudget)
         put("attachments", JSONArray(d.attachments))
-        put("refund", d.refund)
         put("discountOn", d.discountOn)
         put("tagPicked", d.tagPicked)
         put("expanded", d.expandedParentId.orEmpty())
@@ -299,7 +296,6 @@ private object AddBillDraft {
             excludeFromBudget = o.optBoolean("exBudget"),
             attachments = o.optJSONArray("attachments")
                 ?.let { a -> List(a.length()) { a.optString(it) } }.orEmpty(),
-            refund = o.optBoolean("refund"),
             discountOn = o.optBoolean("discountOn"),
             tagPicked = o.optBoolean("tagPicked"),
             expandedParentId = o.optString("expanded").takeIf { it.isNotBlank() },
@@ -340,19 +336,35 @@ fun AddTransactionSheet(
     prefillNote: String? = null,
     prefillAccount: String? = null,
     prefillTags: List<String>? = null,
+    /** 指定落账账本；null / 空跟随当前账本。只影响这一笔，不切换全局账本 */
+    prefillLedgerId: String? = null,
     /** 预填日期（日历页「当天没有账单」的空态入口用）；null = 今天 */
     prefillDate: java.time.LocalDate? = null,
     /**
-     * 由「记退款」入口带入的**原账单 id**；非 0 时面板直接进入退款模式。
-     * 该值只做溯源，不参与金额聚合。
+     * 预填时分（当天第几分钟）；-1 = 只记到天。
+     *
+     * 识别记录带交易时间时要落到那一分钟；[prefillDate] 为空时本参数不生效。
      */
-    prefillRefundOfId: Long = 0L,
+    prefillMinuteOfDay: Int = -1,
     existing: com.iji.app.data.model.Transaction? = null,
     /** 编辑态保存回调；传 null 表示本面板只用于新增（内部直接落库） */
     onConfirm: ((TransactionDraft) -> Unit)? = null,
+    /** 新增模式落库成功回调（编辑模式走 [onConfirm]），用于让调用方回写外部状态 */
+    onSubmitted: (() -> Unit)? = null,
+    /** 打开面板时直接弹出模板选择（桌面快捷方式「模板记账」） */
+    openTemplatePicker: Boolean = false,
 ) {
 
     val context = LocalContext.current
+    // 面板打开即暖缓存，避免切段时宫格图标逐个异步弹出像刷新（见 preloadCategoryIcon）
+    LaunchedEffect(Unit) {
+        (CategoryCatalog.expenses + CategoryCatalog.incomes).forEach { category ->
+            preloadCategoryIcon(context, category.name, category.id)
+            CategoryCatalog.childrenOf(category.id).forEach { child ->
+                preloadCategoryIcon(context, child.name, child.id)
+            }
+        }
+    }
     // 统一轻量提示（替代 Toast）：需在组合作用域捕获，供内部普通函数 / 点击回调使用
     val snackbar = LocalSnackbarController.current
     val scope = rememberCoroutineScope()
@@ -364,11 +376,6 @@ fun AddTransactionSheet(
     val accountOptions = remember(assetAccounts) {
         assetAccounts.map { it.name }.filter { it.isNotBlank() }.distinct()
     }
-    // 本面板是常驻组合（show=false 也存在，全 App 多个实例）。退款候选与 id 索引
-    // 走 ViewModel 的共享派生状态，避免每个隐藏实例都在组合期对全量账单排序建索引。
-    val refundView by viewModel.refundView.collectAsStateWithLifecycle()
-    val refundCandidates = refundView.candidates
-    val txById = refundView.byId
     // 当前账本：面板内选账本的默认值
     val currentLedger by viewModel.currentLedger.collectAsStateWithLifecycle()
     // 上次落库的类型 / 分类 / 账户（按账本），避免每次从「支出 · 餐饮 · 现金」重选；
@@ -388,7 +395,8 @@ fun AddTransactionSheet(
     // 打开期间预填变化（语音 / OCR / 通知在面板已打开后才送值）则通过比对 formKey 跟随。
     val prefillKey = listOf(
         prefillType?.name, prefillCategoryId, prefillAmountCents,
-        prefillNote, prefillAccount, prefillTags, prefillRefundOfId, prefillDate,
+        prefillNote, prefillAccount, prefillTags, prefillDate,
+        prefillMinuteOfDay, prefillLedgerId,
     )
     val formKeyText = ((existing?.id ?: 0L) to prefillKey).toString()
     // 会话 id 与「是否已打开」都 saveable：旋转后不会因为重建而重新推进会话、重置表单
@@ -408,7 +416,7 @@ fun AddTransactionSheet(
     }
 
     val initialType = existing?.type ?: prefillType ?: lastUsed.type
-    // 账户始终有值（上次使用 / 现金）：面板显示什么就落库什么，不再出现「显示未选、实际写现金」
+    // 账户始终有值（上次使用 / 现金）：面板显示什么就落库什么
     val initialAccount = existing?.account?.takeIf { it.isNotBlank() }
         ?: prefillAccount?.takeIf { it in accountOptions }
         ?: lastUsed.account.takeIf { it.isNotBlank() && it in accountOptions }
@@ -464,6 +472,7 @@ fun AddTransactionSheet(
             existing?.date?.atStartOfDay()
                 ?.plusMinutes(existing.minuteOfDay.coerceAtLeast(0).toLong())
                 ?: prefillDate?.atStartOfDay()
+                    ?.plusMinutes(prefillMinuteOfDay.coerceAtLeast(0).toLong())
                 ?: LocalDateTime.now().truncatedTo(ChronoUnit.MINUTES),
         )
     }
@@ -474,7 +483,14 @@ fun AddTransactionSheet(
      * 只要打开编辑面板保存一次，就会被回填的 00:00 写成"凌晨零点"。
      */
     var timeChosen by rememberSaveable(formSession) {
-        mutableStateOf(existing?.minuteOfDay?.let { it >= 0 } ?: true)
+        mutableStateOf(
+            when {
+                existing != null -> existing.minuteOfDay >= 0
+                // 只带日期（日历入口）：保持「只记到天」，不凭空造一个 00:00
+                prefillDate == null -> true
+                else -> prefillMinuteOfDay >= 0
+            },
+        )
     }
     var account by rememberSaveable(formSession) { mutableStateOf(initialAccount) }
     // 组合付款拆分明细；非空时这笔账由多个账户共同承担，account 仅作列表展示的首选账户
@@ -484,25 +500,11 @@ fun AddTransactionSheet(
     var showSplitDialog by remember(formSession) { mutableStateOf(false) }
     // 落库中：阻断连点导致的重复记账
     var submitting by remember(formSession) { mutableStateOf(false) }
-    // 草稿开关：落库后关闭，同时让在途的防抖写盘失效（退出时不再有「放弃」这条路径）
+    // 草稿开关：落库后关闭，同时让在途的防抖写盘失效
     var draftEnabled by rememberSaveable(formSession) { mutableStateOf(true) }
     var showActionsDialog by remember(formSession) { mutableStateOf(false) }
     // 待应用的模板：表单非空时先确认覆盖
     var pendingTemplate by remember(formSession) { mutableStateOf<TransactionTemplate?>(null) }
-    // 退款模式：输入正数、按负数支出落库（仅支出有意义）。
-    // 编辑既有退款时按原金额符号判定；从「记退款」入口进来时直接置位。
-    var refundMode by rememberSaveable(formSession) {
-        mutableStateOf(
-            prefillRefundOfId != 0L ||
-                existing?.let { it.type == TransactionType.EXPENSE && it.amountCents < 0L } == true,
-        )
-    }
-    // 退款关联的原账单 id：退款必须挂到具体订单上，否则原账单永远不知道"已退多少"。
-    // 初值 = 编辑既有退款沿用其关联，或「记退款」入口带入的原账单；手动开退款时自动推荐。
-    var refundSourceId by rememberSaveable(formSession) {
-        mutableLongStateOf(existing?.refundOfId ?: prefillRefundOfId)
-    }
-    var showRefundPicker by remember(formSession) { mutableStateOf(false) }
     var tags by rememberSaveable(formSession) {
         mutableStateOf(existing?.tags ?: prefillTags.orEmpty())
     }
@@ -516,7 +518,11 @@ fun AddTransactionSheet(
         mutableStateOf(existing?.tags?.isNotEmpty() == true || prefillTags?.isNotEmpty() == true)
     }
     var ledger by rememberSaveable(formSession) {
-        mutableStateOf(existing?.ledgerId ?: currentLedger)
+        mutableStateOf(
+            existing?.ledgerId
+                ?: prefillLedgerId?.takeIf { it.isNotBlank() }
+                ?: currentLedger,
+        )
     }
     /** 转账的转入账户；仅 TRANSFER 有意义 */
     var transferToAccount by rememberSaveable(formSession) {
@@ -526,14 +532,14 @@ fun AddTransactionSheet(
     // ── 商家 / 对方 / 垫付状态 / 已对账（「更多」弹窗）──
     var merchant by rememberSaveable(formSession) { mutableStateOf(existing?.merchant ?: "") }
     var counterparty by rememberSaveable(formSession) { mutableStateOf(existing?.counterparty ?: "") }
-    // 对方资料：借入借出专用，直接在面板上就地编辑（不再藏进「更多」）
+    // 对方资料：借入借出专用，直接在面板上就地编辑
     var counterpartyContact by rememberSaveable(formSession) {
         mutableStateOf(existing?.counterpartyContact ?: "")
     }
     var counterpartyOrg by rememberSaveable(formSession) {
         mutableStateOf(existing?.counterpartyOrg ?: "")
     }
-    // 报销 / 垫付：原来「报销开关」与「垫付状态」两处独立，语义打架，合并为单一状态。
+    // 报销 / 垫付：由单一状态推导，避免开关与状态两处语义打架。
     // 旧数据（reimburse = true、状态为空）按「待处理」回填，无需迁移。
     var reimburseState by rememberSaveable(formSession) {
         mutableStateOf(
@@ -581,7 +587,7 @@ fun AddTransactionSheet(
     var showMarkDialog by remember(formSession) { mutableStateOf(false) }
     var showAttachmentDialog by remember(formSession) { mutableStateOf(false) }
     var showMoreDialog by remember(formSession) { mutableStateOf(false) }
-    var showTemplateDialog by remember(formSession) { mutableStateOf(false) }
+    var showTemplateDialog by remember(formSession) { mutableStateOf(openTemplatePicker) }
 
     // 记账模板：改动后立即刷新（DataStore Flow），空列表时面板上不显示模板入口
     val templates by remember(context) { TemplateRepository.observe(context) }
@@ -639,20 +645,6 @@ fun AddTransactionSheet(
             .toLong()
     }
 
-    /**
-     * 实际落库的金额（分）。
-     *
-     * 「退款」开关打开时取负：退款就是一笔**负数支出** —— 账户把钱收回来、统计里冲减支出，
-     * 而报销应收的 `SUM(amountCents) WHERE reimburseState='PENDING'` 也会自动把它抵掉。
-     * 用户只需按正常正数输入，不必自己先按「−」。
-     *
-     * 值已经是负数时不再翻转（编辑既有退款时 expr 带着负号回填）。
-     */
-    fun signedCents(): Long {
-        val v = liveCents()
-        return if (refundMode && type == TransactionType.EXPENSE && v > 0L) -v else v
-    }
-
     /** 输入数字 / 小数点 */
     fun appendDigit(d: Char) {
         if (expr.length >= 18) return
@@ -708,11 +700,17 @@ fun AddTransactionSheet(
     /** 落库（调用前已通过校验）；closeAfter=false 即「再记」 */
     fun commit(closeAfter: Boolean) {
         if (submitting) return
-        // 带符号：退款模式下「输入 25」最终落库为 -2500
-        val cents = signedCents()
-        // 允许负数（红字冲销 / 退款），只拦恰好为 0
+        val cents = liveCents()
+        // 转账没有优惠语义，残留值不写库
+        val finalDiscount = if (type != TransactionType.TRANSFER) discountCents else 0L
+        // 允许负数（红字冲销），只拦恰好为 0
         if (cents == 0L) {
             panelToast("请输入金额")
+            return
+        }
+        // 退款标注挂在本账单上：改小金额不能低于已退额（先在详情页撤销退款）
+        if (existing != null && cents < existing.refundedCents) {
+            panelToast("金额不能低于已退的 ${formatMoney(existing.refundedCents)}，请先在详情页撤销退款")
             return
         }
         // 转账的账户是**可选项**：不选也能落库，只是不联动余额（balanceDeltas 遇到空账户直接跳过）。
@@ -751,9 +749,6 @@ fun AddTransactionSheet(
         // 时分：没动过选择器时保持 -1（只记到天），动过才落真实值
         val minuteOfDay = if (timeChosen) dateTime.hour * 60 + dateTime.minute else -1
         val toAccount = if (type == TransactionType.TRANSFER) transferToAccount else ""
-        // 溯源：只有「支出 + 退款模式」才带原账单关联（编辑态的关联已回填进 refundSourceId，
-        // 用户可在面板里改挂 / 清除）；切了类型或关掉退款就是普通账单，绝不能带残留的 refundOfId
-        val finalRefundOfId = if (type == TransactionType.EXPENSE && refundMode) refundSourceId else 0L
         submitting = true
         if (existing != null) {
             // 编辑模式：交给调用方回写（含余额回滚），而非新增一条
@@ -769,7 +764,7 @@ fun AddTransactionSheet(
                     excludeFromStats = excludeFromStats,
                     excludeFromBudget = excludeFromBudget,
                     reimburse = reimburse,
-                    discountCents = discountCents,
+                    discountCents = finalDiscount,
                     attachments = attachments,
                     merchant = merchant,
                     counterparty = counterparty,
@@ -778,7 +773,6 @@ fun AddTransactionSheet(
                     ledgerId = ledger,
                     transferToAccount = toAccount,
                     splits = finalSplits,
-                    refundOfId = finalRefundOfId,
                     counterpartyContact = counterpartyContact,
                     counterpartyOrg = counterpartyOrg,
                     minuteOfDay = minuteOfDay,
@@ -801,7 +795,7 @@ fun AddTransactionSheet(
                 excludeFromStats = excludeFromStats,
                 excludeFromBudget = excludeFromBudget,
                 reimburse = reimburse,
-                discountCents = discountCents,
+                discountCents = finalDiscount,
                 attachments = attachments,
                 merchant = merchant,
                 counterparty = counterparty,
@@ -812,9 +806,9 @@ fun AddTransactionSheet(
                 ledgerId = ledger,
                 transferToAccount = toAccount,
                 splits = finalSplits,
-                refundOfId = finalRefundOfId,
                 minuteOfDay = minuteOfDay,
                 onSaved = { id ->
+                    onSubmitted?.invoke()
                     snackbar.show(
                         "已记一笔 ${formatMoney(cents)}",
                         actionLabel = "撤销",
@@ -845,7 +839,7 @@ fun AddTransactionSheet(
 
     fun saveAndContinue() = commit(false)
 
-    /** 切换类型：各类型分别记住所选分类；退款态只属于支出 */
+    /** 切换类型：各类型分别记住所选分类 */
     fun selectType(target: TransactionType) {
         if (target == type) return
         when (type) {
@@ -854,7 +848,6 @@ fun AddTransactionSheet(
             TransactionType.TRANSFER -> Unit
         }
         type = target
-        if (target != TransactionType.EXPENSE) refundMode = false
         val next = when (target) {
             TransactionType.EXPENSE -> lastExpenseCategory
             TransactionType.INCOME -> lastIncomeCategory
@@ -865,25 +858,6 @@ fun AddTransactionSheet(
             selectedParentId = CategoryCatalog.of(next).let { it.parentId ?: it.id }
         }
         expandedParentId = null
-    }
-
-    /**
-     * 开关退款模式（替代直接翻转 [refundMode]）：
-     * - 打开时若还没关联原账单，自动推荐最近一笔**同账户**正向支出（没有则最近一笔支出），
-     *   并提示可改——绝大多数退款退的就是刚在同一个账户上付的那笔；
-     * - 关闭时清空关联：退款态关掉就落普通账单，不能带残留的 refundOfId。
-     */
-    fun toggleRefund() {
-        if (type != TransactionType.EXPENSE) return
-        refundMode = !refundMode
-        if (refundMode) {
-            if (refundSourceId == 0L) {
-                refundSourceId = refundCandidates.firstOrNull { it.account == account }?.id
-                    ?: refundCandidates.firstOrNull()?.id ?: 0L
-            }
-        } else {
-            refundSourceId = 0L
-        }
     }
 
     // 面板是否「有东西可存」：决定要不要写草稿（也用作「应用模板前先确认覆盖」的判据）
@@ -927,7 +901,6 @@ fun AddTransactionSheet(
             excludeFromStats = excludeFromStats,
             excludeFromBudget = excludeFromBudget,
             attachments = attachments,
-            refund = refundMode,
             discountOn = discountOn,
             tagPicked = tagPicked,
             expandedParentId = expandedParentId,
@@ -990,8 +963,7 @@ fun AddTransactionSheet(
         }
         // 计入标记 / 组合付款 / 优惠：模板是完整预设，非转账时整体套用——
         // 转账天然不进收支 / 预算统计，也没有组合付款与优惠的概念。
-        // 退款是红字冲销、按单账户处理，拆分不适用（与功能排的门控一致）。
-        if (template.type != TransactionType.TRANSFER && !refundMode) {
+        if (template.type != TransactionType.TRANSFER) {
             excludeFromStats = template.excludeFromStats
             excludeFromBudget = template.excludeFromBudget
             splits = template.splits
@@ -1007,17 +979,17 @@ fun AddTransactionSheet(
     var draftChecked by rememberSaveable(formSession) { mutableStateOf(false) }
     LaunchedEffect(formSession, draftChecked) {
         // 必须等面板真正打开才恢复：本面板是「常驻组合 + show 开关」，全 App 同时存在
-        // 6 个实例（主面板 / 日历 / 账户详情 / 借贷详情 / 账本页），启动时全是 show=false。
+        // 多个实例，启动时全是 show=false。
         // 不加这道闸，每个隐藏实例都会在进入 App 时读盘恢复并弹一次
         // 「已恢复上次未完成的记账」——Toast 连环弹（2026-11-06 实测）。
         if (!show) return@LaunchedEffect
         if (draftChecked) return@LaunchedEffect
         draftChecked = true
-        // 显式预填（AI / 通知 / 日历 / 退款）优先于草稿；refundOfId 默认 0 不算预填。
+        // 显式预填（AI / 通知 / 日历）优先于草稿。
         // 编辑既有账单也不读草稿：那是另一笔账，恢复会把用户正在改的内容冲掉。
         val hasPrefill = prefillType != null || prefillCategoryId != null || prefillAmountCents != null ||
             !prefillNote.isNullOrBlank() || !prefillAccount.isNullOrBlank() ||
-            !prefillTags.isNullOrEmpty() || prefillRefundOfId != 0L || prefillDate != null
+            !prefillTags.isNullOrEmpty() || prefillDate != null
         if (existing != null || hasPrefill) return@LaunchedEffect
         // 读盘失败（空 / JSON 损坏 / 枚举对不上）一律 null → 静默用默认面板，不打扰用户。
         // 也**不需要**再判「草稿是否为空」：写盘侧只写「用户动过」的状态（见 snapshotDraft），
@@ -1047,7 +1019,6 @@ fun AddTransactionSheet(
         tags = draft.tags
         tagPicked = draft.tagPicked || draft.tags.isNotEmpty()
         dateTime = draft.dateTime
-        refundMode = draft.refund && draft.type == TransactionType.EXPENSE
         discountCents = draft.discountCents
         discountOn = draft.discountOn || draft.discountCents > 0L
         merchant = draft.merchant
@@ -1070,7 +1041,7 @@ fun AddTransactionSheet(
     // 正常退出由 requestDismiss / show=false 边缘的 persistDraftNow() 立即写盘
     val draftJson = remember(
         show, draftEnabled, expr, note, account, transferToAccount, type, selectedCategoryId,
-        selectedParentId, tags, tagPicked, dateTime, refundMode, discountOn, discountCents,
+        selectedParentId, tags, tagPicked, dateTime, discountOn, discountCents,
         merchant, counterparty, counterpartyContact, counterpartyOrg, reimburseState, reconciled,
         excludeFromStats, excludeFromBudget, attachments, splits, ledger, expandedParentId, hasContent,
     ) {
@@ -1118,18 +1089,6 @@ fun AddTransactionSheet(
         onConfirm = { result ->
             splits = result
             showSplitDialog = false
-        },
-    )
-
-    // 退款关联原账单：从本账本的正向支出里挑一笔挂上；「不关联」= 只记一笔独立负数支出
-    RefundSourcePickerDialog(
-        show = showRefundPicker,
-        candidates = refundCandidates.take(60),
-        selectedId = refundSourceId,
-        onDismissRequest = { showRefundPicker = false },
-        onPick = { id ->
-            refundSourceId = id
-            showRefundPicker = false
         },
     )
 
@@ -1264,7 +1223,7 @@ fun AddTransactionSheet(
                     )
                 }
             }
-            // 组合付款 / 优惠 / 附件已提升为面板上的直接 chip，这里只留低频项
+            // 组合付款 / 优惠 / 附件在面板 chip 排，这里只留低频项
             ActionMenuRow(
                 label = "计入标记",
                 value = when {
@@ -1332,14 +1291,14 @@ fun AddTransactionSheet(
         title = null,
         defaultWindowInsetsPadding = false,
     ) {
-        // 备注输入条是浮层（键盘弹出时靠 imePadding 顶到键盘上沿），所以外层用 Box 承载：
-        // 面板本体保持固定高度不变，不再靠实测偏移量去挪行
+        // 备注输入条是浮层（键盘弹出时靠 imePadding 顶到键盘上沿），所以外层用 Box 承载；
+        // 面板本体保持固定高度不变
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(panelHeight)
-                // 系统导航栏：抽屉不再代劳（defaultWindowInsetsPadding = false），需自行避让手势条
-                // 左右留白：由 Miuix BottomSheetDefaults.insideMargin(24dp) 提供，不再叠加 screenPadding
+                // 抽屉不代劳系统导航栏（defaultWindowInsetsPadding = false），需自行避让手势条
+                // 左右留白由 Miuix BottomSheetDefaults.insideMargin(24dp) 提供
                 .navigationBarsPadding(),
         ) {
             Column(
@@ -1354,7 +1313,7 @@ fun AddTransactionSheet(
                         }
                     },
             ) {
-                // 顶部留白压到最小：整行向上平移（原来 8.dp）
+                // 顶部留白压到最小
                 Spacer(Modifier.height(2.dp))
 
                 // ── 顶部：× | 支出/收入/转账 | 选择账本（固定）──
@@ -1367,13 +1326,12 @@ fun AddTransactionSheet(
                         contentDescription = "关闭",
                         tint = TextSecondary,
                         modifier = Modifier
-                            // 点击区保持 48dp（项目触摸目标下限），只把图标画小（24 → 20dp）；
-                            // 再整体左移 6dp，压掉与面板左边缘之间多余的空白
+                            // 点击区 48dp；左移 6dp 压掉与面板左边缘多余的空白
                             .size(48.dp)
                             .offset(x = (-6).dp)
                             .clip(CircleShape)
                             .clickable { requestDismiss() }
-                            .padding(14.dp),
+                            .padding(13.dp),
                     )
                     Spacer(Modifier.width(4.dp))
                     // 类型切换（三段）：反色风格（深槽 + 浅色滑动指示器），圆角 xl
@@ -1426,21 +1384,20 @@ fun AddTransactionSheet(
                     }
                 }
 
-                // 顶部栏与金额区之间收紧（原来 8.dp）：金额整体上移
+                // 顶部栏与金额区之间收紧
                 Spacer(Modifier.height(2.dp))
 
                 // ── 金额大显示 + 算式小字（固定）──
-                // 表达式每帧只求值一次；退款模式按绝对值展示，语义由「退款」标记承担
+                // 表达式每帧只求值一次
                 val live = liveCents()
                 AmountDisplay(
                     expr = expr,
-                    displayCents = if (refundMode) kotlin.math.abs(live) else live,
-                    refund = refundMode,
+                    displayCents = live,
                     type = type,
                 )
                 if (expr.isNotBlank() && live == 0L) {
                     Text(
-                        "金额需大于 0",
+                        "金额不能为 0",
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(top = 2.dp),
@@ -1450,58 +1407,63 @@ fun AddTransactionSheet(
                     )
                 }
 
-                // 金额区与分类区之间收紧（原来 6.dp）：省下来的高度全给分类区
+                // 金额区与分类区之间收紧，留出高度给分类区
                 Spacer(Modifier.height(4.dp))
 
-                // ── 分类宫格（两级菜单）：一级网格 + 二级下拉 ──
-                // 转账没有分类语义，把这块固定高度的宫格换成「转出 → 转入」账户选择：
-                // 宫格的位置正好在金额与键盘之间，是转账唯一缺失的必填项。
-                if (type == TransactionType.TRANSFER) {
-                    TransferPanel(
-                        modifier = Modifier.weight(1f),
-                        from = account,
-                        to = transferToAccount,
-                        legacy = legacyTransfer,
-                        onPickFrom = { showAccountDialog = true },
-                        onPickTo = { showTransferToDialog = true },
-                        onSwap = {
-                            if (account.isBlank() && transferToAccount.isBlank()) {
-                                // 两个都没选：这一下正好去选，避免静默无反应
-                                showTransferToDialog = true
-                            } else {
-                                // 账户已改成可选，允许「只有一侧有值」的状态互换，否则点了没反应
-                                val from = account
-                                account = transferToAccount
-                                transferToAccount = from
-                            }
-                        },
-                    )
-                } else {
-                    CategoryGrid(
-                        // weight(1f) 吃掉上方压缩出来的全部剩余高度；
-                        // 再加上下内边距，让一级/二级分类网格舒展、不与金额区和日期行贴死
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(vertical = 6.dp),
-                        type = type,
-                        selectedParentId = selectedParentId,
-                        selectedCategoryId = selectedCategoryId,
-                        expandedParentId = expandedParentId,
-                        onParentClick = { id ->
-                            selectedParentId = id
-                            selectedCategoryId = id
-                            // 再点同一个图标 = 收起；点别的图标 = 展开那个
-                            expandedParentId = if (expandedParentId == id) null else id
-                        },
-                        onSelectCategory = { selectedCategoryId = it },
-                    )
+                // ── 分类宫格（两级菜单）↔ 转账「转出 → 转入」账户选择 ──
+                // 两者占据同一块固定高度区域，随类型切换做方向感知滑动 + 淡入淡出
+                IjiSegmentedContent(
+                    options = TransactionType.entries.toList(),
+                    selected = type,
+                    modifier = Modifier.weight(1f),
+                ) { segmentedType ->
+                    if (segmentedType == TransactionType.TRANSFER) {
+                        TransferPanel(
+                            modifier = Modifier.fillMaxSize(),
+                            from = account,
+                            to = transferToAccount,
+                            legacy = legacyTransfer,
+                            onPickFrom = { showAccountDialog = true },
+                            onPickTo = { showTransferToDialog = true },
+                            onSwap = {
+                                if (account.isBlank() && transferToAccount.isBlank()) {
+                                    // 两个都没选：这一下正好去选，避免静默无反应
+                                    showTransferToDialog = true
+                                } else {
+                                    // 账户可选，允许「只有一侧有值」的状态互换，否则点了没反应
+                                    val from = account
+                                    account = transferToAccount
+                                    transferToAccount = from
+                                }
+                            },
+                        )
+                    } else {
+                        CategoryGrid(
+                            // 外层 AnimatedContent 已吃掉 weight(1f) 的全部剩余高度；
+                            // 再加上下内边距，让一级/二级分类网格舒展、不与金额区和日期行贴死
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(vertical = 6.dp),
+                            type = segmentedType,
+                            selectedParentId = selectedParentId,
+                            selectedCategoryId = selectedCategoryId,
+                            expandedParentId = expandedParentId,
+                            onParentClick = { id ->
+                                selectedParentId = id
+                                selectedCategoryId = id
+                                // 再点同一个图标 = 收起；点别的图标 = 展开那个
+                                expandedParentId = if (expandedParentId == id) null else id
+                            },
+                            onSelectCategory = { selectedCategoryId = it },
+                        )
+                    }
                 }
 
                 // ── 键盘上方功能区：日期/备注行 + 功能 chip 排 ──
                 // 三者之间统一使用 cardGap，避免栏目互相挤压、或与键盘重叠
                 Spacer(Modifier.height(LocalDimens.current.cardGap))
 
-                // ── 对方资料（仅借入 / 借出）：直接在面板上就地编辑，不再藏进「更多」──
+                // ── 对方资料（仅借入 / 借出）：直接在面板上就地编辑 ──
                 if (borrowDirection != null) {
                     Spacer(Modifier.height(LocalDimens.current.cardGap))
                     CounterpartySection(
@@ -1529,6 +1491,7 @@ fun AddTransactionSheet(
                 Spacer(Modifier.height(LocalDimens.current.cardGap))
 
                 // ── 功能选择排：常用项横滑 + 「更多」常驻收纳低频项 ──
+                val discountApplicable = type != TransactionType.TRANSFER
                 ActionRow(
                     account = account,
                     tags = tags,
@@ -1538,39 +1501,23 @@ fun AddTransactionSheet(
                     onPickAccount = { showAccountDialog = true },
                     onPickTags = { showTagDialog = true },
                     onOpenActions = { showActionsDialog = true },
-                    // 转账的转出 / 转入账户在中部 TransferPanel 里选，功能排不再重复一个账户 chip
+                    // 转账的转出 / 转入账户在中部 TransferPanel 里选，功能排不重复账户 chip
                     showAccountChip = type != TransactionType.TRANSFER,
                     templateCount = templates.size.takeIf { it > 0 },
                     onOpenTemplates = { showTemplateDialog = true },
-                    refund = refundMode,
-                    showRefundEntry = type == TransactionType.EXPENSE,
-                    onToggleRefund = { toggleRefund() },
                     splitCount = splits.size,
-                    // 转账没有组合概念；退款是负数支出，拆账户语义不成立
-                    showSplitEntry = type != TransactionType.TRANSFER && !refundMode,
+                    // 转账没有组合概念
+                    showSplitEntry = type != TransactionType.TRANSFER,
                     onOpenSplit = { showSplitDialog = true },
                     discountOn = discountOn,
+                    showDiscountEntry = discountApplicable,
                     onOpenDiscount = { discountOn = !discountOn },
                     attachmentCount = attachments.size,
                     onOpenAttachments = { showAttachmentDialog = true },
                 )
 
-                // ── 退款自（仅退款模式）：关联的原账单一览，点开可改挂 / 清除 ──
-                // 退款必须挂到具体订单才有意义：原账单行才会出现「已退 X · 净 Y」，
-                // 退款行下方也会显示它退的是哪一笔。没有关联的退款只是一笔负数支出。
-                if (type == TransactionType.EXPENSE && refundMode) {
-                    Spacer(Modifier.height(LocalDimens.current.cardGap))
-                    RefundSourceRow(
-                        source = txById[refundSourceId],
-                        onClick = {
-                            endNoteEditing()
-                            showRefundPicker = true
-                        },
-                    )
-                }
-
                 // 优惠录入：开启优惠后展示（点开用面板内的自定义键盘输入）
-                if (discountOn) {
+                if (discountOn && discountApplicable) {
                     Spacer(Modifier.height(LocalDimens.current.cardGap))
                     DiscountInputRow(
                         discountCents = discountCents,
@@ -1626,7 +1573,7 @@ fun AddTransactionSheet(
                                 )
                             }
                         }
-                        // 完成：始终是「落库」（表达式在落库时求值），语义不再随输入变化
+                        // 完成：表达式在落库时求值
                         Box(modifier = Modifier.weight(if (existing == null) 1f else 2f).padding(3.dp)) {
                             top.yukonga.miuix.kmp.basic.Button(
                                 onClick = { saveAndClose() },
@@ -1650,7 +1597,7 @@ fun AddTransactionSheet(
                     }
                 }
             }
-            // 备注输入浮层：键盘弹出时由 imePadding 顶到键盘上沿（不再手工测量偏移）
+            // 备注输入浮层：键盘弹出时由 imePadding 顶到键盘上沿
             if (noteEditing) {
                 Box(
                     modifier = Modifier
@@ -1694,13 +1641,12 @@ fun AddTransactionSheet(
 private fun AmountDisplay(
     expr: String,
     displayCents: Long,
-    refund: Boolean = false,
     /** 当前选中的类型：金额跟随全局约定染色（消费红 / 收入绿 / 转账中性） */
     type: TransactionType = TransactionType.EXPENSE,
 ) {
     Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            // 计算过程（实时算式）：字号 bodyMedium → bodySmall，留白收紧
+            // 计算过程（实时算式）
             Text(
                 if (expr.isNotEmpty()) expr else "",
                 style = MaterialTheme.typography.bodySmall,
@@ -1708,19 +1654,6 @@ private fun AmountDisplay(
             )
             Spacer(Modifier.height(1.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                // 「退款」标记：金额本身按正数展示（用户敲的就是 25），语义交给这枚标记，
-                // 免得用户看到自己敲的 25 变成 -25 以为输错了
-                if (refund) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(Radius.sm))
-                            .background(IncomeGreen.copy(alpha = 0.14f))
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                    ) {
-                        Text("退款", style = MaterialTheme.typography.bodySmall, color = IncomeGreen)
-                    }
-                    Spacer(Modifier.width(8.dp))
-                }
                 Text(
                     formatMoney(displayCents),
                     // 金额跟类型走全局红绿；负数金额（红字冲销）同样高亮，否则用户会以为键盘没生效
@@ -1729,7 +1662,7 @@ private fun AmountDisplay(
                         TransactionType.TRANSFER -> MaterialTheme.colorScheme.onSurface
                         TransactionType.EXPENSE -> ExpenseAmount
                     }.let { if (displayCents != 0L) it else TextSecondary },
-                    // 36 → 32sp：金额仍是视觉主角，但不再把面板上半部分撑开
+                    // 金额仍是视觉主角，但不过度撑开面板上半部分
                     fontSize = MaterialTheme.typography.headlineLarge.fontSize,
                     fontWeight = FontWeight.Bold,
                 )
@@ -1982,9 +1915,8 @@ private fun TransferPanel(
             // 左右各内缩 4dp：卡片不贴面板边缘，宽度仍接近满幅，像一条「选择栏」
             .padding(horizontal = 4.dp)
             .padding(top = 2.dp),
-        // 关键：内容**顶对齐**（原来是 CenterVertically）。
-        // 本区域由 weight(1f) 吃掉金额与键盘之间的剩余高度，居中会让两张卡漂到区域正中，
-        // 于是金额下方出现一大段无意义空白、整块重心偏下；顶对齐后转账区紧贴金额显示。
+        // 内容顶对齐：本区域由 weight(1f) 吃掉金额与键盘之间的剩余高度，
+        // 居中会让两张卡漂到区域正中，金额下方出现一段无意义空白、整块重心偏下。
         verticalArrangement = Arrangement.Top,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -2485,7 +2417,7 @@ private fun DateNoteRow(
             .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // 日期：不再配日历图标（纯文字更干净），点击整块即选日期
+        // 日期：纯文字，点击整块即选日期
         Text(
             dateTime.format(DateTimeFormatter.ofPattern("M月d日 EEEE HH:mm", Locale.CHINESE)),
             style = MaterialTheme.typography.bodyMedium,
@@ -2597,16 +2529,14 @@ private fun ActionRow(
     /** 模板入口：为 null 表示没有模板，不显示该 chip */
     templateCount: Int? = null,
     onOpenTemplates: () -> Unit = {},
-    /** 退款开关：仅支出显示 */
-    refund: Boolean = false,
-    showRefundEntry: Boolean = true,
-    onToggleRefund: () -> Unit = {},
-    /** 组合付款：转账 / 退款下不适用 */
+    /** 组合付款：转账下不适用 */
     splitCount: Int = 0,
     showSplitEntry: Boolean = true,
     onOpenSplit: () -> Unit = {},
     /** 优惠 */
     discountOn: Boolean = false,
+    /** 转账没有优惠语义，不显示入口 */
+    showDiscountEntry: Boolean = true,
     onOpenDiscount: () -> Unit = {},
     /** 附件 */
     attachmentCount: Int = 0,
@@ -2636,11 +2566,7 @@ private fun ActionRow(
                     leadingIcon = { AccountIconImage(iconKey = account, size = IjiIconSize.Inline) },
                 )
             }
-            // 退款：把「先按 − 再输金额」这个暗号变成显式开关
-            if (showRefundEntry) {
-                ActionChip(label = "退款", selected = refund, onClick = onToggleRefund)
-            }
-            // 常用项直接展开，不再藏进「更多」：少一次点击
+            // 常用项直接展开，少一次点击
             if (showSplitEntry) {
                 ActionChip(
                     label = if (splitCount > 1) "组合付款 $splitCount" else "组合付款",
@@ -2648,7 +2574,9 @@ private fun ActionRow(
                     onClick = onOpenSplit,
                 )
             }
-            ActionChip(label = "优惠", selected = discountOn, onClick = onOpenDiscount)
+            if (showDiscountEntry) {
+                ActionChip(label = "优惠", selected = discountOn, onClick = onOpenDiscount)
+            }
             ActionChip(
                 label = if (tagPicked) "标签 ${tags.size}" else "标签",
                 selected = tagPicked,
@@ -2786,9 +2714,7 @@ private fun MoreInfoDialog(
 
 // ── 计入标记 / 优惠 / 附件 ──
 
-/** 标记弹窗中的单行开关已统一到 [com.iji.app.ui.components.IjiSwitchRow] */
-
-/** 优惠金额行（开启优惠后展示）：只读展示，点击后由面板内的自定义键盘录入 */
+/** 优惠金额行（仅支出展示）：只读展示，点击后由面板内键盘录入 */
 @Composable
 private fun DiscountInputRow(
     discountCents: Long,
@@ -2857,7 +2783,7 @@ private fun DiscountKeypad(
             )
             Spacer(Modifier.weight(1f))
             Text(
-                "${CurrencyDisplay.current.symbol} ${text.ifEmpty { "0" }}",
+                text.ifEmpty { "0" },
                 style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.onSurface,
                 fontWeight = FontWeight.SemiBold,
@@ -2927,7 +2853,7 @@ private fun AttachmentDialog(
     var error by remember(show) { mutableStateOf<String?>(null) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
-        // P0 修复：授权失败时不写入 URI（否则重启后该附件无法读取）
+        // 授权失败时不写入 URI，否则重启后该附件无法读取
         val granted = runCatching {
             context.contentResolver.takePersistableUriPermission(
                 uri,
@@ -3172,7 +3098,7 @@ private fun ActionMenuRow(
     }
 }
 
-/** 功能选择胶囊（选择账户/报销/退款/标签/更多） */
+/** 功能选择胶囊（选择账户/报销/标签/更多） */
 @Composable
 private fun ActionChip(
     label: String,
@@ -3182,9 +3108,10 @@ private fun ActionChip(
 ) {
     Box(
         modifier = Modifier
-            // 圆角 10 → 12dp：chip 只有 34dp 高，再大就成胶囊了，保留方形感
+            // chip 只有 34dp 高，圆角再大就成胶囊了，保留方形感
             .clip(RoundedCornerShape(Radius.lg))
-            .background(if (selected) MiuixPrimary.copy(alpha = 0.12f) else DividerGray)
+            // 未选中底色走表单填充对色：DividerGray 固定近白，暗色弹窗里是刺眼亮块
+            .background(if (selected) MiuixPrimary.copy(alpha = 0.12f) else ijiFormFillColor())
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 7.dp),
     ) {
@@ -3256,7 +3183,7 @@ private fun AccountPickerDialog(
                             .fillMaxWidth()
                             .padding(vertical = 3.dp)
                             .clip(RoundedCornerShape(Radius.md))
-                            // 选中态靠底纹高亮，不再用打勾（列表更干净，也少一层视觉噪音）
+                            // 选中态靠底纹高亮，少一层视觉噪音
                             .background(if (isSel) MiuixPrimary.copy(alpha = 0.12f) else Color.Transparent)
                             .clickable { onConfirm(name) }
                             .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -3282,214 +3209,9 @@ private fun AccountPickerDialog(
 }
 
 /**
- * 退款模式下的「退款自」摘要行：显示当前关联的原账单（分类 + 金额 + 账户 + 日期），
- * 没有关联时明示「未关联」并引导点选。点击整行打开原账单选择弹窗。
- */
-@Composable
-private fun RefundSourceRow(source: com.iji.app.data.model.Transaction?, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 46.dp)
-            .clip(RoundedCornerShape(Radius.md))
-            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (source == null) {
-            Text(
-                "退款自",
-                style = MaterialTheme.typography.bodyMedium,
-                color = TextSecondary,
-            )
-            Spacer(Modifier.weight(1f))
-            Text(
-                "未关联 · 点选原账单",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.error,
-                fontWeight = FontWeight.Medium,
-            )
-        } else {
-            val category = runCatching { CategoryCatalog.of(source.categoryId) }.getOrNull()
-            CategoryIconImage(
-                name = category?.name ?: "分类",
-                color = category?.let { androidx.compose.ui.graphics.Color(it.color) }
-                    ?: MiuixPrimary.copy(alpha = 0.3f),
-                size = 20.dp,
-                categoryId = source.categoryId,
-            )
-            Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                Text(
-                    category?.name ?: "未分类",
-                    style = MaterialTheme.typography.bodyMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    listOf(
-                        source.account.takeIf { it.isNotBlank() },
-                        "${source.date.monthValue}/${source.date.dayOfMonth}",
-                    ).filterNotNull().filter { it.isNotBlank() }.joinToString(" · "),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Spacer(Modifier.width(8.dp))
-            Text(
-                // 原账单是正向支出，按正数展示；前缀「退款自」由本行标签承担
-                "¥" + formatMoney(source.amountCents),
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold,
-            )
-        }
-    }
-}
-
-/**
- * 退款关联原账单的选择弹窗：列出本账本最近的正向支出（调用方已裁剪到 60 笔）。
- *
- * 每行展示 分类图标 + 分类名 + 账户·日期 + 金额，点击即关联并收起；
- * 顶部提供「不关联」清空项——退款不挂订单仍可落库（一笔独立负数支出），
- * 但行上会明确告知这样原账单不会显示已退信息。
- */
-@Composable
-private fun RefundSourcePickerDialog(
-    show: Boolean,
-    candidates: List<com.iji.app.data.model.Transaction>,
-    selectedId: Long,
-    onDismissRequest: () -> Unit,
-    onPick: (Long) -> Unit,
-) {
-    var query by remember(show) { mutableStateOf("") }
-    val filtered = remember(show, query, candidates) {
-        if (query.isBlank()) candidates
-        else candidates.filter { tx ->
-            val q = query.trim()
-            runCatching { CategoryCatalog.of(tx.categoryId).name }.getOrDefault("").contains(q, true) ||
-                tx.note.contains(q, true) || tx.merchant.contains(q, true) || tx.account.contains(q, true)
-        }
-    }
-    IjiDialog(
-        show = show,
-        onDismissRequest = onDismissRequest,
-        title = "关联原账单",
-    ) {
-        Column {
-            if (candidates.size > 8) {
-                top.yukonga.miuix.kmp.basic.TextField(
-                    value = query,
-                    onValueChange = { query = it.take(30) },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = "搜索分类 / 备注 / 商家 / 账户",
-                    useLabelAsPlaceholder = true,
-                    singleLine = true,
-                )
-                Spacer(Modifier.height(8.dp))
-            }
-            // 「不关联」放在最上面：清空关联是合法选择（负数支出不挂订单）
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 3.dp)
-                    .clip(RoundedCornerShape(Radius.md))
-                    .background(
-                        if (selectedId == 0L) MiuixPrimary.copy(alpha = 0.12f) else Color.Transparent,
-                    )
-                    .clickable { onPick(0L) }
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    "不关联原账单",
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = if (selectedId == 0L) MiuixPrimary else TextSecondary,
-                    fontWeight = if (selectedId == 0L) FontWeight.SemiBold else FontWeight.Normal,
-                )
-                Spacer(Modifier.weight(1f))
-                Text(
-                    "原账单不会显示已退",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary,
-                )
-            }
-            if (candidates.isEmpty()) {
-                Text(
-                    "本账本还没有可退的支出账单",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary,
-                    modifier = Modifier.padding(vertical = 10.dp),
-                )
-            }
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 360.dp),
-            ) {
-                items(filtered, key = { it.id }) { tx ->
-                    val isSel = tx.id == selectedId
-                    val category = runCatching { CategoryCatalog.of(tx.categoryId) }.getOrNull()
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 3.dp)
-                            .clip(RoundedCornerShape(Radius.md))
-                            .background(if (isSel) MiuixPrimary.copy(alpha = 0.12f) else Color.Transparent)
-                            .clickable { onPick(tx.id) }
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        CategoryIconImage(
-                            name = category?.name ?: "分类",
-                            color = category?.let { androidx.compose.ui.graphics.Color(it.color) }
-                                ?: MiuixPrimary.copy(alpha = 0.3f),
-                            size = 22.dp,
-                            categoryId = tx.categoryId,
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                category?.name ?: "未分类",
-                                style = MaterialTheme.typography.bodyLarge,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Normal,
-                            )
-                            Text(
-                                listOf(
-                                    tx.note.ifBlank { tx.merchant }.ifBlank { null },
-                                    tx.account.takeIf { it.isNotBlank() },
-                                    "${tx.date.monthValue}/${tx.date.dayOfMonth}",
-                                ).filterNotNull().filter { it.isNotBlank() }.joinToString(" · "),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            formatMoney(tx.amountCents),
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (isSel) MiuixPrimary else MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-/**
  * 标签选择弹窗：多选 + 自定义。
  *
- * 标签来源改为读 [TagStore]（Preferences DataStore）而非硬编码的 `PresetTags` ——
- * 此前用户在「标签管理」页增删的标签在这里永远看不到，两套标签互不相通。
- * 新增标签同时写回 [TagStore]，让「在这里建」与「在管理页建」等价。
+ * 标签来源为 [TagStore]；新增标签写回，与标签管理页等价。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -3527,7 +3249,7 @@ private fun TagSelectDialog(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(Radius.sm))
                                 .background(
-                                    if (tag in picked) IncomeGreen.copy(alpha = 0.14f) else DividerGray,
+                                    if (tag in picked) IncomeGreen.copy(alpha = 0.14f) else ijiFormFillColor(),
                                 )
                                 .clickable {
                                     picked = if (tag in picked) picked - tag else picked + tag

@@ -48,6 +48,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -66,7 +67,7 @@ import androidx.savedstate.SavedStateRegistryController
 import androidx.savedstate.SavedStateRegistryOwner
 import androidx.savedstate.setViewTreeSavedStateRegistryOwner
 import com.iji.app.accessibility.CapturePreferences
-import com.iji.app.accessibility.PaymentNotifyAccessibilityService
+import com.google.android.accessibility.selecttospeak.SelectToSpeakService
 import com.iji.app.ai.BillDraft
 import com.iji.app.data.repository.CategoryCatalog
 import com.iji.app.data.repository.QuickBillWriter
@@ -139,10 +140,14 @@ object BillOverlay {
         )
     }
 
-    /** 识别等待卡与结果卡复用同一窗口；已有结果时不打断用户确认。 */
-    fun showLoading(context: Context): Boolean {
-        if (!CapturePreferences.overlayConfirmEnabled(context) ||
-            CapturePreferences.overlayStyle(context) == CapturePreferences.OVERLAY_ISLAND
+    /**
+     * 识别等待卡与结果卡复用同一窗口；已有结果时不打断用户确认。
+     *
+     * @param auto 按全自动 / 半自动各自的呈现设置判断，避免一套关掉另一套也不弹
+     */
+    fun showLoading(context: Context, auto: Boolean): Boolean {
+        if (!CapturePreferences.overlayConfirmEnabled(context, auto) ||
+            CapturePreferences.overlayStyle(context, auto) == CapturePreferences.OVERLAY_ISLAND
         ) {
             return false
         }
@@ -171,7 +176,7 @@ object BillOverlay {
             Log.i(TAG, "canDrawOverlays=false，仍尝试添加悬浮窗（可能是 ROM 误报）")
         }
         val app = context.applicationContext
-        val host = PaymentNotifyAccessibilityService.overlayHost()
+        val host = SelectToSpeakService.overlayHost()
         val windowType = if (host != null) {
             WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
         } else {
@@ -401,6 +406,12 @@ private fun OverlayCard(
         }
         Spacer(Modifier.height(10.dp))
         if (detailed) {
+            // 详细模式逐笔编辑，没有简洁模式行内徽章的位置：用整行提示补上。
+            // 只提醒不拦——用户点「记一笔」仍然是明确的确认动作。
+            if (draftsState.getOrNull(detailedIndex)?.duplicateOfId != null) {
+                DuplicateHintRow()
+                Spacer(Modifier.height(8.dp))
+            }
             DetailedOverlayCard(
                 drafts = draftsState,
                 initialIndex = detailedIndex,
@@ -444,6 +455,9 @@ private fun CompactOverlayBody(
 ) {
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
+    // 记录方式按当前工作流判定（全自动 / 半自动），整个卡片生命周期内不变
+    val overlayContext = LocalContext.current
+    val source = remember(overlayContext) { QuickBillWriter.sourceOf(overlayContext) }
     var writtenTotal by remember { mutableStateOf(0) }
     var allDone by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -565,7 +579,7 @@ private fun CompactOverlayBody(
                     collapseEditing()
                     busy = true
                     scope.launch {
-                        val ok = QuickBillWriter.addDrafts(visible.map { it.second }, ledgerId)
+                        val ok = QuickBillWriter.addDrafts(visible.map { it.second }, ledgerId, source)
                         busy = false
                         if (ok > 0) {
                             haptics.performHapticFeedback(HapticFeedbackType.Confirm)
@@ -699,5 +713,20 @@ private fun DuplicateBadge() {
             .clip(RoundedCornerShape(7.dp))
             .background(OverlayPalette.WarningBg)
             .padding(horizontal = 5.dp, vertical = 1.dp),
+    )
+}
+
+/** 详细模式的整行提示：这一笔与账本里已有的同日同额账单撞上了，记下去会多一笔 */
+@Composable
+private fun DuplicateHintRow() {
+    Text(
+        text = "疑似与已有账单重复，记下去会多一笔",
+        fontSize = 10.sp,
+        color = OverlayPalette.WarningInk,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(9.dp))
+            .background(OverlayPalette.WarningBg)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
     )
 }

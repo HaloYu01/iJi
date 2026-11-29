@@ -5,12 +5,17 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.util.Log
+import com.google.android.accessibility.selecttospeak.SelectToSpeakService
 import com.iji.app.ai.BillDraft
 import com.iji.app.ai.ScreenshotBillParser
+import com.iji.app.ai.markDuplicates
+import com.iji.app.autorecord.AutoDiag
+import com.iji.app.autorecord.AutoRecordStore
 import com.iji.app.budget.NotificationHelper
 import com.iji.app.capture.ForegroundAppResolver
 import com.iji.app.data.db.DbProvider
 import com.iji.app.data.repository.LedgerSelection
+import com.iji.app.data.repository.TransactionRepository
 import com.iji.app.shizuku.ShizukuBridge
 import com.iji.app.data.model.TransactionType
 import com.iji.app.data.repository.CategoryCatalog
@@ -28,6 +33,26 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+
+/**
+ * 发起截屏的结果。
+ *
+ * 以前只返回 Boolean，「总闸关了」「没授权」「上一次还在跑」三种完全不同的原因
+ * 挤在同一句话里，界面只能写「授权可能已失效」——用户按提示去授权，问题却不在那里。
+ */
+enum class CaptureStart {
+    /** 已发起，倒计时后截屏 */
+    Started,
+
+    /** 上一次识别还没结束 */
+    Busy,
+
+    /** 本机没有可用的截屏授权（Shizuku / 无障碍都不可用） */
+    NoPermission,
+
+    /** 自动记账总闸关闭 */
+    MasterOff,
+}
 
 /**
  * 「无障碍截屏记账」的执行链路。
@@ -95,11 +120,20 @@ object ScreenCaptureFlow {
      * 这条链路只服务**半自动**（用户主动触发）。全自动走的是
      * `AutoBillEngine` 的节点识别，不截屏、不经过这里。
      *
-     * @return 是否成功发起（已有一个请求在跑、或服务未连接时返回 false）
+     * 总闸判定放在这里而不是各个入口：磁贴 / 音量键 / 应用内按钮 / 批量导入页
+     * 都走同一个闸，新加入口不会漏。
+     *
+     * @return 发起结果；[CaptureStart.MasterOff] 表示总闸关闭，
+     *   [CaptureStart.NoPermission] 表示本机没有可用授权，[CaptureStart.Busy] 表示上一次还没结束
      */
-    fun start(context: Context, delayMillis: Long = DEFAULT_DELAY_MS): Boolean {
-        if (!PaymentNotifyAccessibilityService.isConnected()) return false
-        return launch(context, delayMillis) { PaymentNotifyAccessibilityService.capture() }
+    fun start(context: Context, delayMillis: Long = DEFAULT_DELAY_MS): CaptureStart {
+        if (!AutoBookkeepingPrefs.masterEnabled(context)) return CaptureStart.MasterOff
+        if (!SelectToSpeakService.isConnected()) return CaptureStart.NoPermission
+        return if (launch(context, delayMillis) { SelectToSpeakService.capture() }) {
+            CaptureStart.Started
+        } else {
+            CaptureStart.Busy
+        }
     }
 
     /**
@@ -112,9 +146,14 @@ object ScreenCaptureFlow {
         context: Context,
         delayMillis: Long = SHIZUKU_DELAY_MS,
         fromShade: Boolean = false,
-    ): Boolean {
-        if (ShizukuBridge.state(context) != ShizukuState.READY) return false
-        return launch(context, delayMillis, fromShade) { ShizukuBridge.captureScreen(context) }
+    ): CaptureStart {
+        if (!AutoBookkeepingPrefs.masterEnabled(context)) return CaptureStart.MasterOff
+        if (ShizukuBridge.state(context) != ShizukuState.READY) return CaptureStart.NoPermission
+        return if (launch(context, delayMillis, fromShade) { ShizukuBridge.captureScreen(context) }) {
+            CaptureStart.Started
+        } else {
+            CaptureStart.Busy
+        }
     }
 
     private fun launch(
@@ -151,10 +190,12 @@ object ScreenCaptureFlow {
                 val foregroundPkg = ForegroundAppResolver.current(appContext)
                 val bmp = capture()
                 if (bmp == null) {
+                    // 授权类失败在服务侧已有 capture 行记录；这里补上流程级标记，与「识别异常」区分开
+                    AutoDiag.log(appContext, "capture", "截屏返回空（服务掉线/超时/系统拒绝）")
                     report(appContext, "截屏失败", "没能取到屏幕画面（授权可能已失效，或系统拒绝），可改用相册选图")
                     return@launch
                 }
-                withContext(Dispatchers.Main) { BillOverlay.showLoading(appContext) }
+                withContext(Dispatchers.Main) { BillOverlay.showLoading(appContext, auto = false) }
                 // 图拿到了，OCR/解析还要几秒：把岛刷成「正在识别」，别让用户以为卡住了
                 if (islandShown) {
                     NotificationHelper.showScreenshotProgress(
@@ -163,18 +204,43 @@ object ScreenCaptureFlow {
                         "已截屏，正在分析账单",
                     )
                 }
-                val found = ScreenshotBillParser.recognizeDrafts(bmp, sourcePkg = foregroundPkg)
+                val recognized = ScreenshotBillParser.recognizeDrafts(bmp, sourcePkg = foregroundPkg)
                 // 能确认来源才在结果里说一句，认不出就不提，避免给用户错误暗示
                 val sourceHint = ForegroundAppResolver.accountFor(foregroundPkg)
                     ?.let { " · 来自 $it" } ?: ""
-                if (found.isEmpty()) {
+                if (recognized.isEmpty()) {
                     report(appContext, "没识别出账单", "这一屏里没找到账单明细，请确认截的是账单列表页")
                     return@launch
                 }
                 // 先把数据库摸热：识屏进程常是新起的，首次点「记录」就不再等 Room 初始化
                 withContext(Dispatchers.IO) { runCatching { DbProvider.database } }
 
-                when (CapturePreferences.overlayStyle(appContext)) {
+                // 判重与「截屏导入」预览页同一口径（日期 + 类型 + 金额，计数式匹配）。
+                // 必须在这里统一打标：悬浮窗、岛、应用内草稿三条出口都从 found 分叉，
+                // 只让导入页判重的话，就地确认的两条快路径会静默重复入账。
+                val ledgerId = AutoBookkeepingPrefs.effectiveLedger(
+                    setting = AutoBookkeepingPrefs.ledger(appContext, auto = false),
+                    current = LedgerSelection.current.value,
+                )
+                val existing = withContext(Dispatchers.IO) {
+                    runCatching {
+                        TransactionRepository(DbProvider.database.transactionDao()).allByLedger(ledgerId)
+                    }.getOrDefault(emptyList())
+                }
+                val found = markDuplicates(recognized, existing)
+                val dupCount = found.count { it.duplicateOfId != null }
+                // 识屏不写识别记录池，只留内存命中：支付通知晚到时据此判断是同一笔，别再弹一次。
+                // 切主线程做：记录池由通知渠道与本页共同改写，必须串行，否则会互相覆盖
+                withContext(Dispatchers.Main) {
+                    found.forEach {
+                        val income = it.type == TransactionType.INCOME
+                        AutoRecordStore.notePageHit(it.amountCents, income)
+                        // 通知先到的反向顺序：把这笔通知提示撤回，只留识屏结果
+                        AutoRecordStore.absorbNotificationPrompt(appContext, it.amountCents, income)
+                    }
+                }
+
+                when (CapturePreferences.overlayStyle(appContext, auto = false)) {
                     CapturePreferences.OVERLAY_ISLAND -> {
                         // 通知模式：不弹卡片（不可编辑），以超级岛**大岛**提醒；
                         // 展开卡带「确认记账」按钮，点击直接入账（BillConfirmReceiver），
@@ -199,7 +265,11 @@ object ScreenCaptureFlow {
                                 if (note.isNotBlank()) append(" · ").append(note)
                             }
                         } + if (found.size > 3) "\n…共 ${found.size} 笔" else ""
-                        val billSummary = "共 ${found.size} 笔 · 待确认$sourceHint"
+                        val billSummary = buildString {
+                            append("共 ${found.size} 笔 · 待确认$sourceHint")
+                            // 岛按钮点一下就全部入账，重复数必须写在摘要里，否则用户没机会看见
+                            if (dupCount > 0) append(" · 疑似重复 $dupCount 笔")
+                        }
                         // 左侧大图标 = 当前识别到的类别（取第一笔的分类合成彩色圆底 + 白线素材）
                         val islandIcon = runCatching {
                             val category = CategoryCatalog.of(found.first().categoryId)
@@ -238,17 +308,14 @@ object ScreenCaptureFlow {
                         // 悬浮窗模式：优先在卡片里就地确认（用户此刻就在账单页上）；
                         // 没有悬浮窗权限、或窗口加不上时，退回「草稿 + 通知」，绝不让结果凭空消失
                         // 用户可在应用内关掉悬浮窗确认（即使系统权限仍在）；关掉时回落到草稿 + 通知
-                        val shownInOverlay = if (CapturePreferences.overlayConfirmEnabled(appContext)) {
+                        val shownInOverlay = if (CapturePreferences.overlayConfirmEnabled(appContext, auto = false)) {
                             withContext(Dispatchers.Main) {
                                 // 记账偏好里指定了账本就用它，否则跟随当前账本
                                 BillOverlay.show(
                                     appContext,
                                     found,
-                                    AutoBookkeepingPrefs.effectiveLedger(
-                                        setting = AutoBookkeepingPrefs.ledger(appContext),
-                                        current = LedgerSelection.current.value,
-                                    ),
-                                    detailed = CapturePreferences.overlayStyle(appContext) ==
+                                    ledgerId,
+                                    detailed = CapturePreferences.overlayStyle(appContext, auto = false) ==
                                         CapturePreferences.OVERLAY_DETAILED,
                                 )
                             }
@@ -268,6 +335,8 @@ object ScreenCaptureFlow {
                 }
             } catch (t: Throwable) {
                 Log.e(TAG, "截屏识别失败", t)
+                // 堆栈整条落盘：release 包异常是混淆名，没有完整堆栈对不了 mapping
+                AutoDiag.log(appContext, "capture", "截屏识别异常 ${Log.getStackTraceString(t)}")
                 report(appContext, "截屏识别失败", t.message ?: "发生未知错误")
             } finally {
                 withContext(Dispatchers.Main) { BillOverlay.dismissLoading() }
@@ -310,7 +379,8 @@ object ScreenCaptureFlow {
             context = context,
             title = title,
             body = body,
-            route = Routes.SCREENSHOT_IMPORT,
+            // 识屏结果统一落在导入预览页核对（原批量导入页已下线）
+            route = Routes.BILL_IMPORT_PREVIEW,
             forceIsland = forceIsland,
             islandActionTitle = islandActionTitle,
             islandAction = islandAction,

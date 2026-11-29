@@ -13,19 +13,14 @@ import kotlinx.coroutines.flow.map
  */
 class AccountRepository(private val dao: AccountDao?) {
 
-    private val memory = MutableStateFlow(defaultAccounts())
+    private val memory = MutableStateFlow(emptyList<Account>())
 
     /** 全部账户（Flow 自动响应数据库变化） */
     val accounts: Flow<List<Account>> =
         dao?.observeAll()?.map { list -> list.map { it.toModel() } } ?: memory
 
-    /** 首次启动（空表）写入默认账户：微信 / 支付宝 */
-    suspend fun seedIfEmpty() {
-        val d = dao ?: return
-        if (d.count() == 0) {
-            defaultAccounts().forEach { d.insert(it.toEntity()) }
-        }
-    }
+    /** 首次启动不再播种内置账户（原「微信 / 支付宝」）：默认资产会与用户真实账户混淆，空态页已引导自行添加 */
+    suspend fun seedIfEmpty() = Unit
 
     /**
      * 新增账户，返回新账户 id。
@@ -83,14 +78,29 @@ class AccountRepository(private val dao: AccountDao?) {
         }
     }
 
-    /** 更新账户 */
-    suspend fun update(account: Account) {
+    /**
+     * 更新账户。
+     *
+     * 改了名则走 [AccountDao.updateWithRenameCascade]：账单 / 周期规则按账户名引用账户，
+     * 不级联的话账单列表会一直显示旧名，余额回滚也会对着旧名空转。
+     *
+     * @return 发生改名时返回**旧账户名**（供调用方继续迁移模板 / 自动记账映射等
+     *         非 Room 引用）；未改名返回 null。
+     */
+    suspend fun update(account: Account): String? {
         val d = dao
         if (d != null) {
+            val old = d.getById(account.id)
+            if (old != null && old.name != account.name) {
+                d.updateWithRenameCascade(account.toEntity(), old.name)
+                return old.name
+            }
             d.update(account.toEntity())
-        } else {
-            memory.value = memory.value.map { if (it.id == account.id) account else it }
+            return null
         }
+        val old = memory.value.firstOrNull { it.id == account.id }
+        memory.value = memory.value.map { if (it.id == account.id) account else it }
+        return old?.name?.takeIf { it != account.name }
     }
 
     /** 删除账户 */
@@ -128,11 +138,6 @@ class AccountRepository(private val dao: AccountDao?) {
         }
     }
 
-    /** 默认账户：与资产页设计稿一致（微信钱包 / 支付宝，余额 0） */
-    private fun defaultAccounts(): List<Account> = listOf(
-        Account(1, "微信", "微信钱包", "wechat", 0L, sortOrder = 0),
-        Account(2, "支付宝", "支付宝", "alipay", 0L, sortOrder = 1),
-    )
 }
 
 private fun Account.toEntity() = AccountEntity(

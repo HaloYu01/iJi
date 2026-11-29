@@ -35,11 +35,11 @@ import com.iji.app.data.repository.CategoryCatalog
 import com.iji.app.data.repository.TemplateRepository
 import com.iji.app.data.repository.TransactionTemplate
 import com.iji.app.ui.components.CategoryIconImage
-import com.iji.app.ui.components.IjiPrimaryButtonBlue
 import com.iji.app.ui.components.formatMoney
 import com.iji.app.ui.components.ijiTopBarContentPadding
 import com.iji.app.ui.theme.IjiIconSize
 import com.iji.app.ui.theme.LocalDimens
+import com.iji.app.ui.theme.MiuixPrimary
 import com.iji.app.ui.theme.Radius
 import com.iji.app.ui.theme.TextSecondary
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -113,7 +113,7 @@ fun TemplateManageScreen(
                 .fillMaxWidth()
                 .padding(horizontal = LocalDimens.current.screenPadding, vertical = 16.dp)
                 .clip(RoundedCornerShape(Radius.xl))
-                .background(IjiPrimaryButtonBlue)
+                .background(MiuixPrimary)
                 .clickable(onClick = onCreateTemplate)
                 .padding(vertical = 14.dp),
             horizontalArrangement = Arrangement.Center,

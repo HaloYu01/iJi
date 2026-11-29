@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -38,16 +39,16 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.iji.app.MainViewModel
 import com.iji.app.ai.AiBookkeepingService
 import com.iji.app.ai.BillDraft
-import com.iji.app.ai.ImageBillRecognizer
 import com.iji.app.ai.LocalRuleStore
+import com.iji.app.ai.ScreenshotBillParser
 import com.iji.app.ai.applyExifRotation
+import com.iji.app.data.importer.BillImportEngine
+import com.iji.app.data.importer.BillSource
 import com.iji.app.data.model.Transaction
 import com.iji.app.data.model.TransactionType
 import com.iji.app.data.repository.CategoryCatalog
 import com.iji.app.ui.components.EXCEL_NOT_SUPPORTED_HINT
-import com.iji.app.ui.components.IMPORT_MIME_TYPES
 import com.iji.app.ui.components.IjiDialog
-import com.iji.app.ui.components.IjiSegmentedRow
 import com.iji.app.ui.components.IjiSettingValue
 import com.iji.app.ui.components.IjiSettingsDivider
 import com.iji.app.ui.components.IjiSettingsRow
@@ -101,12 +102,18 @@ fun BillImportScreen(
     // 文件正文可能几百 KB，只在内存里过一遍，不参与状态保存
     var fileText by remember { mutableStateOf("") }
     var showConfig by remember { mutableStateOf(false) }
-    var sourceChoice by remember { mutableStateOf(ImportSource.AUTO) }
+    var showSourcePicker by remember { mutableStateOf(false) }
+    // 用户先选来源，再按该来源的 MIME 过滤开文件选择器
+    var pickedSource by remember { mutableStateOf(BillSource.AUTO) }
+    // xlsx 解析出的表格（纯文本文件走 fileText），两者有且只有一个非空
+    var sheetRows by remember { mutableStateOf<List<List<String>>?>(null) }
     var ledgerName by rememberSaveable { mutableStateOf(currentLedger) }
     var ledgerExpanded by remember { mutableStateOf(false) }
     var showExportConfirm by remember { mutableStateOf(false) }
     var showTemplateConfirm by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+
+    val importEngine = remember(viewModel.backupRepository) { BillImportEngine(viewModel.backupRepository) }
 
     val filePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument(),
@@ -119,15 +126,34 @@ fun BillImportScreen(
             busy = false
             when (read) {
                 is ImportFileResult.Text -> {
+                    if (pickedSource.isSpreadsheet) {
+                        snackbar.show("所选来源需要 Excel（.xlsx）文件，请重新选择", duration = SnackbarDuration.Long)
+                        return@launch
+                    }
                     fileName = name
                     fileText = read.content
-                    sourceChoice = ImportSource.AUTO
+                    sheetRows = null
                     ledgerName = currentLedger
                     ledgerExpanded = false
                     showConfig = true
                 }
 
-                ImportFileResult.ExcelBinary ->
+                is ImportFileResult.Sheet -> {
+                    // 自动识别两种格式都收；明确选了文本来源却给表格文件时直接提示，
+                    // 否则会落到「0 条 0 失败」的空白结果，用户不知道是来源选错了
+                    if (!pickedSource.isSpreadsheet && pickedSource != BillSource.AUTO) {
+                        snackbar.show("所选来源需要 CSV / JSON 文本文件，请重新选择", duration = SnackbarDuration.Long)
+                        return@launch
+                    }
+                    fileName = name
+                    fileText = ""
+                    sheetRows = read.rows
+                    ledgerName = currentLedger
+                    ledgerExpanded = false
+                    showConfig = true
+                }
+
+                ImportFileResult.ExcelLegacy ->
                     snackbar.show(EXCEL_NOT_SUPPORTED_HINT, duration = SnackbarDuration.Long)
 
                 is ImportFileResult.Failure ->
@@ -142,24 +168,20 @@ fun BillImportScreen(
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
         scope.launch {
             busy = true
-            val (drafts, failureHint) = withContext(Dispatchers.IO) {
+            val drafts = withContext(Dispatchers.IO) {
                 val found = mutableListOf<BillDraft>()
-                var hint: String? = null
                 uris.forEach { uri ->
                     val bmp = runCatching {
                         context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
                     }.getOrNull()?.let { applyExifRotation(context, uri, it) }
-                    if (bmp != null) {
-                        val outcome = ImageBillRecognizer.recognizeDrafts(context, bmp)
-                        found += outcome.drafts
-                        if (hint == null) hint = outcome.hint
-                    }
+                    // 列表页一屏多笔：视觉模型只会回一笔，固定按行切分
+                    if (bmp != null) found += ScreenshotBillParser.recognizeDrafts(bmp)
                 }
-                found to hint
+                found
             }
             busy = false
             if (drafts.isEmpty()) {
-                snackbar.show(failureHint ?: "没有识别到账单，请换一张清晰的截图")
+                snackbar.show("没有识别到账单，请换一张清晰的截图")
                 return@launch
             }
             val account = drafts.firstNotNullOfOrNull { draft ->
@@ -178,34 +200,38 @@ fun BillImportScreen(
         }
     }
 
-    /** 按面板选定的来源解析并过一遍识别管线，结果交给预览页 */
+    /** 按已选来源解析并过一遍识别管线，结果交给预览页 */
     fun parseAndPreview() {
+        if (busy) return
+        val sheet = sheetRows
         val text = fileText
-        if (busy || text.isBlank()) return
+        if (sheet == null && text.isBlank()) return
+        val source = pickedSource
         scope.launch {
             busy = true
-            val src = when (sourceChoice) {
-                ImportSource.AUTO -> detectCsvSource(text)
-                ImportSource.WECHAT -> CsvSource.WECHAT
-                ImportSource.ALIPAY -> CsvSource.ALIPAY
-            }
             val parsed = withContext(Dispatchers.IO) {
-                val raw = when (src) {
-                    CsvSource.WECHAT -> viewModel.backupRepository.parseWeChatCsv(text)
-                    CsvSource.ALIPAY -> viewModel.backupRepository.parseAlipayCsv(text)
-                    CsvSource.COMMON -> viewModel.backupRepository.parseCsv(text)
+                val raw = if (sheet != null) {
+                    importEngine.parseSheet(source, sheet)
+                } else {
+                    importEngine.parseText(source, text)
                 }
                 raw.copy(transactions = recognizeImported(context, raw.transactions))
             }
             busy = false
             if (parsed.transactions.isEmpty()) {
-                snackbar.show("没有解析出账单，请检查文件或切换来源", duration = SnackbarDuration.Long)
+                snackbar.show("没有解析出账单，请检查文件或更换来源", duration = SnackbarDuration.Long)
                 return@launch
+            }
+            // 自动识别时把真正命中的来源写进导入历史，便于事后核对
+            val resolvedLabel = if (source == BillSource.AUTO && sheet == null) {
+                importEngine.detectTextSource(text).label
+            } else {
+                source.label
             }
             BillImportDraftHolder.post(
                 ImportDraft(
                     fileName = fileName,
-                    source = src.label,
+                    source = resolvedLabel,
                     ledgerId = ledgerName,
                     transactions = parsed.transactions,
                     failedCount = parsed.failedCount,
@@ -213,6 +239,7 @@ fun BillImportScreen(
             )
             showConfig = false
             fileText = ""
+            sheetRows = null
             onNavigatePreview()
         }
     }
@@ -251,8 +278,8 @@ fun BillImportScreen(
             ImportSection("数据导入") {
                 IjiSettingsRow(
                     title = "导入账单文件",
-                    subtitle = "支持 Excel / CSV 格式",
-                    onClick = { if (!busy) filePicker.launch(IMPORT_MIME_TYPES) },
+                    subtitle = "支持微信、支付宝与多家记账 App 的导出文件",
+                    onClick = { if (!busy) showSourcePicker = true },
                     trailing = { IjiSettingValue() },
                 )
                 IjiSettingsDivider()
@@ -303,7 +330,38 @@ fun BillImportScreen(
         }
     }
 
-    // ── 导入配置面板：来源 + 目标账本，确认后才解析 ──
+    // ── 来源选择：先定来源，再按来源的 MIME 开文件选择器 ──
+    IjiDialog(
+        show = showSourcePicker,
+        onDismissRequest = { showSourcePicker = false },
+        title = "选择导入来源",
+        summary = "先选来源，再选择对应文件；不确定时选「自动识别」",
+        // 列表本身就是完整选择器，只留一个明确的关闭出口，避免用户误以为只能点外部关闭
+        confirmText = "取消",
+        showDismiss = false,
+        onConfirm = { showSourcePicker = false },
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 460.dp)
+                .verticalScroll(rememberScrollState()),
+        ) {
+            BillSource.entries.forEachIndexed { index, source ->
+                IjiSettingsRow(
+                    title = source.label,
+                    onClick = {
+                        pickedSource = source
+                        showSourcePicker = false
+                        filePicker.launch(source.mimes)
+                    },
+                )
+                if (index != BillSource.entries.lastIndex) IjiSettingsDivider()
+            }
+        }
+    }
+
+    // ── 导入配置面板：来源（只读）+ 目标账本，确认后才解析 ──
     IjiDialog(
         show = showConfig,
         onDismissRequest = { showConfig = false },
@@ -315,14 +373,8 @@ fun BillImportScreen(
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Text("来源", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-            Spacer(Modifier.height(8.dp))
-            IjiSegmentedRow(
-                options = ImportSource.entries,
-                selected = sourceChoice,
-                onSelect = { sourceChoice = it },
-                modifier = Modifier.fillMaxWidth(),
-                label = { it.label },
-            )
+            Spacer(Modifier.height(6.dp))
+            Text(pickedSource.label, style = MaterialTheme.typography.bodyLarge)
 
             Spacer(Modifier.height(16.dp))
             Row(
@@ -400,11 +452,16 @@ fun BillImportScreen(
  * 本地规则先跑，命中就不为每笔发 AI 请求（批量导入可能上百笔）；本地没把握时才交给
  * [AiBookkeepingService.parseBill]，没配 AI 时它仍回落到同一套本地规则。
  */
+/** 超过这个条数只用本地规则补分类，避免批量导入逐条请求 AI */
+private const val AI_RECOGNIZE_LIMIT = 200
+
 private suspend fun recognizeImported(
     context: Context,
     list: List<Transaction>,
 ): List<Transaction> = withContext(Dispatchers.IO) {
     val rules = LocalRuleStore.rules(context)
+    // 大批量导入逐条发 AI 会把「处理中」拖到几分钟并耗流量；超过阈值只用本地规则
+    val allowAi = list.size <= AI_RECOGNIZE_LIMIT
     list.map { tx ->
         val originalName = runCatching { CategoryCatalog.of(tx.categoryId).name }.getOrDefault("")
         val needsCategory = originalName.isBlank() ||
@@ -417,6 +474,8 @@ private suspend fun recognizeImported(
         if (text.isBlank()) return@map tx
         val local = AiBookkeepingService.localRuleParse(text, rules)
         val result = if (local.categoryHint.isNotBlank() && local.categoryHint != "其他") {
+            local
+        } else if (!allowAi) {
             local
         } else {
             runCatching { AiBookkeepingService.parseBill(text, context) }.getOrNull() ?: local
@@ -448,28 +507,7 @@ private fun categoryIdByName(name: String, type: TransactionType): String {
     return catalog.firstOrNull { it.name == name }?.id.orEmpty()
 }
 
-/** 配置面板的来源选项；「自动」按表头判断微信 / 支付宝 / 通用 CSV */
-private enum class ImportSource(val label: String) {
-    AUTO("自动"),
-    WECHAT("微信"),
-    ALIPAY("支付宝"),
-}
 
-private enum class CsvSource(val label: String) {
-    COMMON("通用 CSV"),
-    WECHAT("微信账单"),
-    ALIPAY("支付宝账单"),
-}
-
-/** 支付宝导出带「交易号」列，微信带「交易时间」表头，其余按通用 CSV */
-private fun detectCsvSource(text: String): CsvSource {
-    val head = text.take(4000)
-    return when {
-        head.contains("交易号") -> CsvSource.ALIPAY
-        head.contains("交易时间") -> CsvSource.WECHAT
-        else -> CsvSource.COMMON
-    }
-}
 
 /** 标准模板：表头与 `BackupRepository.parseCsv` 的前 7 列一致，示例行导入前删掉即可 */
 private fun saveCsvTemplate(context: Context): Uri? {

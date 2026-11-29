@@ -70,14 +70,19 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.iji.app.accessibility.AutoBookkeepingPrefs
 import com.iji.app.ai.AiConfig
 import com.iji.app.data.repository.SettingsRepository
 import com.iji.app.ui.ai.testConnection
 import com.iji.app.ui.components.LocalSnackbarController
+import com.iji.app.accessibility.PaymentAccessibilityStatus
 import com.iji.app.ui.mine.CheckItem
 import com.iji.app.ui.mine.CheckStatus
+import com.iji.app.ui.mine.KEY_MIUI_POWER
 import com.iji.app.ui.mine.KEY_NOTIFICATION
+import com.iji.app.ui.mine.MiuiPowerConfirmDialog
 import com.iji.app.ui.mine.detectPermissions
+import com.iji.app.ui.mine.reconnectAccessibility
 import com.iji.app.ui.mine.runPermissionAction
 import com.kyant.capsule.ContinuousRoundedRectangle
 import kotlinx.coroutines.Dispatchers
@@ -229,6 +234,7 @@ fun OnboardingWizardScreen(
     var permissionItems by remember { mutableStateOf(detectPermissions(context)) }
     // 首启点「跳过」会丢弃已填的全部内容，先弹轻量确认再执行
     var showSkipConfirm by remember { mutableStateOf(false) }
+    var showMiuiPowerDialog by remember { mutableStateOf(false) }
 
     // 浅色页必须配深色状态栏图标；离开时恢复进入前的值，不影响其它页面
     DisposableEffect(Unit) {
@@ -241,7 +247,7 @@ fun OnboardingWizardScreen(
         }
     }
 
-    // 从权限检验页 / 系统设置返回时自动重查就绪度（同 PermissionCheckScreen 的 ON_RESUME 口径）
+    // 从系统设置返回时自动重查就绪度（与权限与运行保障页的 ON_RESUME 口径一致）
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) permissionItems = detectPermissions(context)
@@ -269,14 +275,28 @@ fun OnboardingWizardScreen(
     ) { permissionItems = detectPermissions(context) }
 
     val onPermissionAction: (CheckItem) -> Unit = { item ->
-        runPermissionAction(
+        val jumped = runPermissionAction(
             context = context,
             item = item,
             onRequestNotificationPermission = {
                 notificationLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
             },
             onMessage = { message -> snackbar.show(message) },
+            onReconnectAccessibility = {
+                scope.launch {
+                    val ok = runCatching { reconnectAccessibility(context) }.getOrDefault(false)
+                    if (ok) {
+                        snackbar.show("无障碍服务已重新连接")
+                    } else {
+                        snackbar.show("请在系统设置里关闭再重新开启该服务")
+                        runCatching { PaymentAccessibilityStatus.openSettings(context) }
+                    }
+                    permissionItems = detectPermissions(context)
+                }
+            },
         )
+        // 与权限与运行保障页同口径：到得了省电策略页才弹人工确认
+        if (item.key == KEY_MIUI_POWER && jumped) showMiuiPowerDialog = true
     }
 
     fun finish() {
@@ -528,6 +548,16 @@ fun OnboardingWizardScreen(
                 onDismiss = { showSkipConfirm = false },
             )
         }
+
+        MiuiPowerConfirmDialog(
+            show = showMiuiPowerDialog,
+            onConfirm = {
+                showMiuiPowerDialog = false
+                AutoBookkeepingPrefs.setMiuiPowerConfirmed(context, true)
+                permissionItems = detectPermissions(context)
+            },
+            onDismiss = { showMiuiPowerDialog = false },
+        )
     }
 }
 

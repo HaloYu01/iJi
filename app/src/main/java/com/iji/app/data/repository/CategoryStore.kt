@@ -29,6 +29,9 @@ object CategoryStore {
     private const val KEY_SEEDED = "seeded_v2"
     private const val KEY_SAVED_COLORS = "saved_colors"
 
+    /** 柔化配色前的一次性快照（颜色 id→值 + 选色器历史），还原后清除 */
+    private const val KEY_SOFTEN_BACKUP = "categories_pre_soften"
+
     @Volatile
     private var version: Int = 0
 
@@ -106,7 +109,8 @@ object CategoryStore {
         prefs(context).getString(KEY_SAVED_COLORS, "").orEmpty().split(',').mapNotNull { it.toLongOrNull() }
 
     fun saveColor(context: Context, color: Long) {
-        val next = (savedColors(context).filter { it != color } + color).takeLast(8)
+        // 最新在前：保存后新色块出现在色条可视区开头，不用横滑去找
+        val next = (listOf(color) + savedColors(context).filter { it != color }).takeLast(8)
         prefs(context).edit().putString(KEY_SAVED_COLORS, next.joinToString(",")).apply()
     }
 
@@ -190,6 +194,62 @@ object CategoryStore {
     /** 恢复出厂目录：清空全部自定义分类与用户改动（含排序），回到 [CategoryDefaults] */
     fun restoreDefaults(context: Context): Boolean = synchronized(this) {
         commit(context, CategoryDefaults.all)
+    }
+
+    /** 是否存在柔化前快照（有则分类管理页显示「还原柔化前配色」入口） */
+    fun hasPreSoftenBackup(context: Context): Boolean =
+        prefs(context).getString(KEY_SOFTEN_BACKUP, null) != null
+
+    /**
+     * 一键柔化全部分类颜色：出厂历史色精确映射到柔色板，自定义色走通用柔化。
+     * 首次执行前自动快照且不覆盖——还原永远回到第一次柔化前。
+     * @return 柔化生效的分类数；写盘失败返回 -1 且缓存不动
+     */
+    fun softenAllColors(context: Context): Int = synchronized(this) {
+        val prefs = prefs(context)
+        if (prefs.getString(KEY_SOFTEN_BACKUP, null) == null) {
+            val snapshot = JSONObject()
+                .put("colors", JSONObject().apply { cache.forEach { put(it.id, it.color) } })
+                .put("saved", prefs.getString(KEY_SAVED_COLORS, "").orEmpty())
+            val saved = runCatching {
+                prefs.edit().putString(KEY_SOFTEN_BACKUP, snapshot.toString()).commit()
+            }.getOrDefault(false)
+            if (!saved) return -1
+        }
+        var changed = 0
+        val next = cache.map { c ->
+            val softened = CategoryDefaults.softenColorMap[c.color] ?: CategoryDefaults.softenCustom(c.color)
+            if (softened != c.color) {
+                changed++
+                c.copy(color = softened)
+            } else {
+                c
+            }
+        }
+        val softenedSaved = savedColors(context)
+            .map { CategoryDefaults.softenColorMap[it] ?: CategoryDefaults.softenCustom(it) }
+            .distinct()
+            .joinToString(",")
+        if (!commit(context, next)) return -1
+        prefs.edit().putString(KEY_SAVED_COLORS, softenedSaved).apply()
+        changed
+    }
+
+    /** 还原柔化前配色：只还原颜色（快照里没有的分类保持现状），成功后清除快照 */
+    fun restorePreSoftenBackup(context: Context): Boolean = synchronized(this) {
+        val raw = prefs(context).getString(KEY_SOFTEN_BACKUP, null) ?: return false
+        val snapshot = runCatching { JSONObject(raw) }.getOrNull() ?: return false
+        val colors = snapshot.optJSONObject("colors") ?: return false
+        val savedCsv = snapshot.optString("saved", "")
+        val next = cache.map { c ->
+            if (colors.has(c.id)) c.copy(color = colors.optLong(c.id, c.color)) else c
+        }
+        if (!commit(context, next)) return false
+        prefs(context).edit()
+            .putString(KEY_SAVED_COLORS, savedCsv)
+            .remove(KEY_SOFTEN_BACKUP)
+            .apply()
+        true
     }
 
     /** 备份恢复：整表替换（用于新机还原"我改过的分类目录"） */

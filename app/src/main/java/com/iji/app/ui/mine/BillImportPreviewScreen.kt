@@ -6,8 +6,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -16,6 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,16 +33,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.iji.app.MainViewModel
+import com.iji.app.accessibility.ScreenCaptureFlow
+import com.iji.app.data.importer.ImportAccountResolver
 import com.iji.app.data.model.TransactionType
 import com.iji.app.data.repository.CategoryCatalog
 import com.iji.app.ui.components.IjiDialog
 import com.iji.app.ui.components.IjiSettingValue
 import com.iji.app.ui.components.IjiSettingsDivider
 import com.iji.app.ui.components.IjiSettingsRow
-import com.iji.app.ui.components.IjiTextAction
+import com.iji.app.ui.components.IjiInlineIconAction
 import com.iji.app.ui.components.LocalSnackbarController
+import com.iji.app.ui.components.IjiPrimaryButton
 import com.iji.app.ui.components.formatMoney
-import com.iji.app.ui.components.ijiPrimaryButtonColors
 import com.iji.app.ui.components.ijiTopBarContentPadding
 import com.iji.app.ui.theme.AppleRed
 import com.iji.app.ui.theme.LocalDimens
@@ -46,7 +52,8 @@ import com.iji.app.ui.theme.MiuixPrimary
 import com.iji.app.ui.theme.Radius
 import com.iji.app.ui.theme.TextSecondary
 import com.iji.app.ui.util.sharedMainViewModel
-import top.yukonga.miuix.kmp.basic.Button
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.extended.Delete
 import top.yukonga.miuix.kmp.basic.SnackbarDuration
 import java.time.LocalDate
 
@@ -70,6 +77,24 @@ fun BillImportPreviewScreen(
     var importing by remember { mutableStateOf(false) }
     var pendingConfirm by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf<PickMode?>(null) }
+
+    // 识屏结果通知的落点（批量导入页已下线）：后台草稿在这里转成预览数据
+    val capturedDrafts by ScreenCaptureFlow.drafts.collectAsStateWithLifecycle()
+    LaunchedEffect(capturedDrafts) {
+        val found = capturedDrafts ?: return@LaunchedEffect
+        ScreenCaptureFlow.consume()
+        BillImportDraftHolder.post(
+            ImportDraft(
+                fileName = "",
+                source = "截屏批量导入",
+                ledgerId = viewModel.currentLedger.value,
+                ocrDrafts = found,
+                ocrAccount = found.firstNotNullOfOrNull { draft ->
+                    draft.account.takeIf { it.isNotBlank() }
+                }.orEmpty(),
+            ),
+        )
+    }
 
     // 只列真实存在的资产账户；不混内置默认名，避免选到本机根本没有的账户
     val accountOptions = remember(assetAccounts) {
@@ -108,67 +133,106 @@ fun BillImportPreviewScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
                 .padding(horizontal = LocalDimens.current.screenPadding)
-                .padding(top = ijiTopBarContentPadding(), bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .padding(top = ijiTopBarContentPadding()),
         ) {
-            val d = draft
-            if (d == null) {
-                ImportSection("预览") {
-                    IjiSettingsRow("没有待导入的账单", subtitle = "请返回重新选择账单文件或截图")
-                }
-            } else {
-                ImportSection("本次导入") {
-                    // 右值一律贴行尾右对齐、不挂箭头图标；可改的两行用主色区分
-                    IjiSettingsRow("来源", trailing = { IjiSettingValue(d.source, chevron = false) })
-                    IjiSettingsDivider()
-                    IjiSettingsRow(
-                        "目标账本",
-                        onClick = { picking = PickMode.LEDGER },
-                        trailing = { ValueText(d.ledgerId, editable = true) },
-                    )
-                    IjiSettingsDivider()
-                    IjiSettingsRow(
-                        "资产账户",
-                        onClick = { picking = PickMode.ACCOUNT },
-                        trailing = { ValueText(d.account.ifBlank { KEEP_FILE_ACCOUNT }, editable = true) },
-                    )
-                    if (d.failedCount > 0) {
-                        IjiSettingsDivider()
-                        IjiSettingsRow("未识别", trailing = { IjiSettingValue("${d.failedCount} 行", chevron = false) })
+            // 滚动区：账单多时只滚明细，导入按钮固定底部不用来回翻
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                val d = draft
+                if (d == null) {
+                    ImportSection("预览") {
+                        IjiSettingsRow("没有待导入的账单", subtitle = "请返回重新选择账单文件或截图")
                     }
-                }
-
-                val items = d.items()
-                val range = if (items.isEmpty()) {
-                    "无账单"
                 } else {
-                    "${items.minOf { it.date }} ~ ${items.maxOf { it.date }}"
-                }
-                ImportSection("账单明细") {
-                    IjiSettingsRow("共 ${items.size} 笔 · $range")
-                    items.forEachIndexed { index, item ->
+                    // 与导入时补建账户的口径完全一致（MainViewModel.ensureImportAccounts），
+                    // 让用户在按下导入前就知道会新建哪些账户
+                    val accountsToCreate = remember(d, assetAccounts) {
+                        val batch = if (d.isOcr) d.account.ifBlank { d.ocrAccount } else d.account
+                        val rowAccounts = if (d.isOcr) {
+                            d.ocrDrafts.map { it.account } + d.ocrDrafts.map { it.transferToAccount }
+                        } else {
+                            d.transactions.map { it.account }
+                        }
+                        ImportAccountResolver.missingAccounts(
+                            ImportAccountResolver.usedAccountNames(batch, rowAccounts),
+                            assetAccounts.map { it.name },
+                        )
+                    }
+                    ImportSection("本次导入") {
+                        // 右值一律贴行尾右对齐、不挂箭头图标；可改的两行用主色区分
+                        IjiSettingsRow("来源", trailing = { IjiSettingValue(d.source, chevron = false) })
                         IjiSettingsDivider()
-                        PreviewBillRow(item) {
-                            BillImportDraftHolder.update { cur ->
-                                if (cur.isOcr) {
-                                    cur.copy(ocrDrafts = cur.ocrDrafts.filterIndexed { i, _ -> i != index })
-                                } else {
-                                    cur.copy(transactions = cur.transactions.filterIndexed { i, _ -> i != index })
+                        IjiSettingsRow(
+                            "目标账本",
+                            onClick = { picking = PickMode.LEDGER },
+                            trailing = { ValueText(d.ledgerId, editable = true) },
+                        )
+                        IjiSettingsDivider()
+                        IjiSettingsRow(
+                            "资产账户",
+                            onClick = { picking = PickMode.ACCOUNT },
+                            trailing = { ValueText(d.account.ifBlank { KEEP_FILE_ACCOUNT }, editable = true) },
+                        )
+                        if (accountsToCreate.isNotEmpty()) {
+                            IjiSettingsDivider()
+                            IjiSettingsRow(
+                                "将自动新建账户",
+                                trailing = {
+                                    IjiSettingValue(
+                                        accountsToCreate.joinToString("、"),
+                                        chevron = false,
+                                    )
+                                },
+                            )
+                        }
+                        if (d.failedCount > 0) {
+                            IjiSettingsDivider()
+                            IjiSettingsRow("未识别", trailing = { IjiSettingValue("${d.failedCount} 行", chevron = false) })
+                        }
+                    }
+
+                    val items = d.items()
+                    val range = if (items.isEmpty()) {
+                        "无账单"
+                    } else {
+                        "${items.minOf { it.date }} ~ ${items.maxOf { it.date }}"
+                    }
+                    ImportSection("账单明细") {
+                        IjiSettingsRow("共 ${items.size} 笔 · $range")
+                        items.forEachIndexed { index, item ->
+                            IjiSettingsDivider()
+                            PreviewBillRow(item) {
+                                BillImportDraftHolder.update { cur ->
+                                    if (cur.isOcr) {
+                                        cur.copy(ocrDrafts = cur.ocrDrafts.filterIndexed { i, _ -> i != index })
+                                    } else {
+                                        cur.copy(transactions = cur.transactions.filterIndexed { i, _ -> i != index })
+                                    }
                                 }
                             }
                         }
-                    }
-                    if (items.isEmpty()) {
-                        IjiSettingsDivider()
-                        IjiSettingsRow("账单已全部移除", subtitle = "返回重新选择文件即可重新导入")
+                        if (items.isEmpty()) {
+                            IjiSettingsDivider()
+                            IjiSettingsRow("账单已全部移除", subtitle = "返回重新选择文件即可重新导入")
+                        }
                     }
                 }
+            }
 
-                Button(
+            // 底部固定操作栏：inset 让位手势条 / 三键导航（口径同 BillDetailScreen.BottomActions）；
+            // 用全局 IjiPrimaryButton（MiuixPrimary + 统一圆角），不再出现深色模式下的第二颗亮蓝
+            draft?.let { d ->
+                val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                IjiPrimaryButton(
+                    text = if (importing) "导入中…" else "导入 ${d.count} 笔",
                     onClick = {
-                        if (importing) return@Button
+                        if (importing) return@IjiPrimaryButton
                         val duplicate = !d.isOcr && batches.any { batch ->
                             d.fileName.isNotBlank() &&
                                 batch.fileName.equals(d.fileName, ignoreCase = true) &&
@@ -177,15 +241,14 @@ fun BillImportPreviewScreen(
                         }
                         if (duplicate) pendingConfirm = true else doImport(d)
                     },
-                    modifier = Modifier.fillMaxWidth(),
-                    enabled = !importing && items.isNotEmpty(),
-                    colors = ijiPrimaryButtonColors(),
-                ) {
-                    Text(
-                        text = if (importing) "导入中…" else "导入 ${items.size} 笔",
-                        color = Color.White,
-                    )
-                }
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            top = 8.dp,
+                            bottom = (if (navBottom > 12.dp) navBottom else 12.dp) + 4.dp,
+                        ),
+                    enabled = !importing && d.count > 0,
+                )
             }
         }
     }
@@ -309,12 +372,7 @@ private fun PreviewBillRow(item: PreviewBill, onRemove: () -> Unit) {
             modifier = Modifier.padding(start = 8.dp),
         )
         Spacer(Modifier.width(16.dp))
-        IjiTextAction(
-            text = "删除",
-            compact = true,
-            color = AppleRed,
-            onClick = onRemove,
-        )
+        IjiInlineIconAction(MiuixIcons.Delete, "删除", onClick = onRemove)
     }
 }
 

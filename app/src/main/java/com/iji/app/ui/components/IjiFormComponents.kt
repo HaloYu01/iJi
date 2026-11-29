@@ -205,17 +205,14 @@ fun <T> IjiCategoryChips(
     }
 }
 
-/** 主按钮统一底色（视觉稿 #5293FC，比原 Miuix 默认蓝浅一档） */
-val IjiPrimaryButtonBlue = Color(0xFF5293FC)
-
 /**
- * 主按钮统一配色：浅蓝底 + 白字，禁用态同色降透明度。
- *
- * [IjiPrimaryButton] 与直接调 Miuix `Button` 的主操作共用，避免各页面各配一套。
+ * 主按钮统一配色：主题主色底 + 白字，禁用态同色降透明度。
+ * [IjiPrimaryButton] 与直接调 Miuix `Button` 的主操作共用；主操作是全局强调位，
+ * 统一取主题主色，不再有第二颗蓝。
  */
 @Composable
 fun ijiPrimaryButtonColors(
-    containerColor: Color = IjiPrimaryButtonBlue,
+    containerColor: Color = MiuixPrimary,
 ): ButtonColors = ButtonDefaults.buttonColorsPrimary().copy(
     color = containerColor,
     disabledColor = containerColor.copy(alpha = 0.4f),
@@ -240,7 +237,7 @@ fun IjiPrimaryButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    containerColor: Color = IjiPrimaryButtonBlue,
+    containerColor: Color = MiuixPrimary,
 ) {
     Button(
         onClick = onClick,

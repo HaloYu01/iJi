@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- main 的同构副本，只把 targetPackage 换成 .debug（占位符在 res/xml 不替换），改一处要同步另一处。 -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="manual_bill"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_manual"
+        android:shortcutShortLabel="@string/shortcut_manual_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.haloyu.iji.debug"
+            android:targetClass="com.iji.app.MainActivity">
+            <extra android:name="nav_route" android:value="quick_add" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="template_bill"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_template"
+        android:shortcutShortLabel="@string/shortcut_template_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.haloyu.iji.debug"
+            android:targetClass="com.iji.app.MainActivity">
+            <extra android:name="nav_route" android:value="quick_add_template" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="auto_bookkeeping"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_auto"
+        android:shortcutShortLabel="@string/shortcut_auto_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.haloyu.iji.debug"
+            android:targetClass="com.iji.app.MainActivity">
+            <extra android:name="nav_route" android:value="auto_bookkeeping" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="smart_capture"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_capture"
+        android:shortcutShortLabel="@string/shortcut_capture_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.haloyu.iji.debug"
+            android:targetClass="com.iji.app.MainActivity">
+            <extra android:name="nav_route" android:value="smart_capture" />
+        </intent>
+    </shortcut>
+</shortcuts>

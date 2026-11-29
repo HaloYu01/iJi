@@ -76,6 +76,7 @@ import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
 import com.iji.app.ui.effects.glass.LocalAppBackdrop
 import com.iji.app.ui.util.PredictiveBackSettings
+import com.iji.app.ui.util.AppMaterialSettings as UiGlassTokens
 import com.iji.app.ui.util.isAppDarkTheme
 import com.iji.app.ui.effects.edgelight.edgeLight
 import com.iji.app.ui.effects.edgelight.rememberDefaultEdgeLight
@@ -139,8 +140,8 @@ fun LiquidGlassDropdownMenu(
     // 与液态玻璃按钮同色（浅深各一档）：收起态即那颗按钮，形变过程中玻璃不突变
     val containerColor = if (MiuixTheme.isDynamicColor) MiuixTheme.colorScheme.surfaceContainer
         .copy(alpha = AppMaterialSettings.glassSurfaceAlpha(if (isLightTheme) 0.76f else 0.84f, isLightTheme))
-    else if (isLightTheme) Color(0xFFFAFAFA).copy(AppMaterialSettings.glassSurfaceAlpha(0.76f, isLight = true))
-        else Color(0xFF242424).copy(AppMaterialSettings.glassSurfaceAlpha(0.84f, isLight = false))
+    else if (isLightTheme) UiGlassTokens.GlassSurfaceLight.copy(AppMaterialSettings.glassSurfaceAlpha(0.76f, isLight = true))
+        else UiGlassTokens.GlassSurfaceDark.copy(AppMaterialSettings.glassSurfaceAlpha(0.84f, isLight = false))
     val chromeLens = AppMaterialSettings.chromeLensEnabled()
     val hapticFeedback = LocalHapticFeedback.current
     // 锚点迁移进度：比尺寸更快到 1，先"移向面板中心"再放大
@@ -445,7 +446,7 @@ fun LiquidGlassDropdownMenuItem(
     selected: Boolean = false,
 ) {
     val isLightTheme = !isAppDarkTheme()
-    val textColor = if (isLightTheme) Color(0xFF1A1A1A) else Color(0xFFE8E4DE)
+    val textColor = if (isLightTheme) UiGlassTokens.GlassInkLight else UiGlassTokens.GlassInkDark
     val accentColor = MiuixTheme.colorScheme.primary
     Box(
         modifier = modifier

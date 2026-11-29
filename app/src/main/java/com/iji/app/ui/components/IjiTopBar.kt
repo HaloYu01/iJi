@@ -26,7 +26,7 @@ import com.iji.app.ui.components.topbar.TopBarScrollBehavior
 import com.kyant.backdrop.Backdrop
 import com.iji.app.ui.mine.ProfileState
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Contacts
+import top.yukonga.miuix.kmp.icon.extended.ContactsCircle
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /** 折叠态顶栏固定高度，四页一致。 */
@@ -212,7 +212,8 @@ fun TopBarMineButton(
 ) {
     LiquidTopBarButton(
         onClick = onClick,
-        icon = MiuixIcons.Contacts,
+        icon = MiuixIcons.ContactsCircle,
+        iconSize = com.iji.app.ui.theme.IjiIconSize.TopBarCircled,
         contentDescription = "我的",
         backdrop = backdrop,
         backdropAlpha = backdropAlpha,

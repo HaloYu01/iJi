@@ -54,6 +54,7 @@ import com.iji.app.ai.AiParseHistoryStore
 import com.iji.app.ai.ImageBillRecognizer
 import com.iji.app.ai.TempImages
 import com.iji.app.ai.applyExifRotation
+import com.iji.app.data.model.RecordSource
 import com.iji.app.data.model.TransactionType
 import com.iji.app.data.repository.CategoryCatalog
 import com.iji.app.data.repository.LedgerSelection
@@ -165,7 +166,7 @@ fun SmartCaptureScreen(
                 errorMsg = if (useAi) {
                     "未能识别，可重试、换种说法，或检查 API Key"
                 } else {
-                    "未能识别，请换种说法试试，或在「AI 记账」页开启「文本识别用 AI」"
+                    "未能识别，请换种说法试试，或在「AI 配置」页开启「文本识别用 AI」"
                 }
             }
         }.also { parseJob = it }
@@ -173,7 +174,7 @@ fun SmartCaptureScreen(
 
     /**
      * 快存：结果卡编辑后的结果直接入库（不走记一笔面板）。
-     * 落账账本与备注模板跟随「自动记账 → 识别与落账」的配置，避免同页两套口径。
+     * 落账账本与备注模板跟随「自动记账 → 弹窗与落账」的配置，避免同页两套口径。
      */
     fun quickSave(bill: AiBookkeepingService.BillResult) {
         if (bill.amountCents <= 0L) {
@@ -206,6 +207,8 @@ fun SmartCaptureScreen(
             account = bill.accountHint,
             tags = bill.tags,
             ledgerId = ledger,
+            // 主动识屏后人工核对再入账，属于半自动记账（与截屏确认同口径）
+            recordSource = RecordSource.SEMI_AUTO,
         )
         resetAll()
     }

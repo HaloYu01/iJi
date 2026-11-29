@@ -48,6 +48,7 @@ fun <T> IjiSettingsDropdownRow(
     subtitle: String? = null,
     enabled: Boolean = true,
     maxDropdownItems: Int = 5,
+    titleSuffix: (@Composable () -> Unit)? = null,
 ) {
     var pickerOpen by remember { mutableStateOf(false) }
     var dropdownOpen by remember { mutableStateOf(false) }
@@ -64,6 +65,7 @@ fun <T> IjiSettingsDropdownRow(
         IjiSettingsRow(
             title = title,
             subtitle = subtitle,
+            titleSuffix = titleSuffix,
             onClick = if (enabled) {
                 { if (useDropdown) dropdownOpen = !dropdownOpen else pickerOpen = true }
             } else {

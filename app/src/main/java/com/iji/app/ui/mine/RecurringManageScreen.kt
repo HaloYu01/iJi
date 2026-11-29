@@ -41,29 +41,28 @@ import com.iji.app.data.model.TransactionType
 import com.iji.app.data.repository.CategoryCatalog
 import com.iji.app.ui.components.CategoryIconImage
 import com.iji.app.ui.components.IjiDialog
-import com.iji.app.ui.components.IjiPrimaryButtonBlue
-import com.iji.app.ui.components.IjiDangerTextAction
+import com.iji.app.ui.components.IjiInlineIconAction
 import com.iji.app.ui.components.IjiTextAction
 import com.iji.app.ui.components.LocalSnackbarController
 import com.iji.app.ui.components.WheelOptionDialog
 import com.iji.app.ui.components.formatMoney
 import com.iji.app.ui.components.ijiTopBarContentPadding
 import com.iji.app.ui.theme.AppleRed
-import com.iji.app.ui.theme.DividerGray
 import com.iji.app.ui.theme.IjiIconSize
 import com.iji.app.ui.theme.LocalDimens
 import com.iji.app.ui.theme.MiuixPrimary
 import com.iji.app.ui.theme.Radius
 import com.iji.app.ui.theme.TextSecondary
+import com.iji.app.ui.util.ijiFormFillColor
+import com.iji.app.ui.util.sharedMainViewModel
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.ChevronForward
+import top.yukonga.miuix.kmp.icon.extended.Close
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
-import com.iji.app.ui.util.sharedMainViewModel
-
 /** 频率文案 */
 private val FREQ_LABEL: Map<RecurrenceFreq, String> = mapOf(
     RecurrenceFreq.DAILY to "每天",
@@ -170,7 +169,7 @@ fun RecurringManageScreen(
                 .fillMaxWidth()
                 .padding(horizontal = LocalDimens.current.screenPadding, vertical = 16.dp)
                 .clip(RoundedCornerShape(Radius.xl))
-                .background(IjiPrimaryButtonBlue)
+                .background(MiuixPrimary)
                 .clickable {
                     editing = RecurringRule(
                         type = TransactionType.EXPENSE,
@@ -375,7 +374,7 @@ private fun PickerRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(Radius.lg))
-            .background(DividerGray)
+            .background(ijiFormFillColor())
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -440,7 +439,7 @@ private fun TypeChip(
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(Radius.pill))
-            .background(if (selected) MiuixPrimary else DividerGray)
+            .background(if (selected) MiuixPrimary else ijiFormFillColor())
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
@@ -512,7 +511,7 @@ private fun RecurringRuleRow(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IjiTextAction(text = "立即执行", onClick = onRunNow, compact = true)
-                IjiDangerTextAction(text = "删除", onClick = onDelete, compact = true)
+                IjiInlineIconAction(MiuixIcons.Close, "删除", onClick = onDelete)
                 if (!rule.enabled) {
                     Text(
                         "已停用",

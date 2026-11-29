@@ -90,9 +90,9 @@ internal fun AiSummaryDialog(
             // 三种失败三种话：总开关关了 ≠ 没 Key ≠ 网络失败，文案必须如实区分
             error = when {
                 !AiConfig.isEnabled(context) ->
-                    "「AI 识别」总开关已关闭，到「AI 记账」页打开后再回来生成。"
+                    "「AI 识别」总开关已关闭，到「AI 配置」页打开后再回来生成。"
                 AiConfig.getApiKey(context).isBlank() ->
-                    "还没有可用的 API Key。先到「AI 记账 → 配置」填上再回来。"
+                    "还没有可用的 API Key。先到「AI 配置」页填上再回来。"
                 else ->
                     "生成失败：检查网络或模型配置后重试。"
             }

@@ -34,6 +34,12 @@ object AiBookkeepingService {
         val tags: List<String>,
         /** 识别来源：通知规则 / AI / 本地规则 / 本地识别 / 云端识别。展示给用户判断可信度 */
         val source: String = "",
+        /** 已解析好的分类 id（通知记账）；空 = 由 [categoryHint] 按名字回退 */
+        val categoryId: String = "",
+        /** 识别记录指纹：保存成功后回写「已确认」；空 = 非自动记账来源 */
+        val recordKey: String = "",
+        /** 指定落账账本；空 = 跟随当前账本（不切换用户的当前账本） */
+        val ledgerId: String = "",
     )
 
     /** 识别来源标记：随 [BillResult] 一起返回，界面标题直接展示，用户有权知道这条结果从哪来 */

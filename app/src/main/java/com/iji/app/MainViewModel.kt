@@ -10,7 +10,9 @@ import com.iji.app.budget.NotificationHelper
 import com.iji.app.data.db.DbProvider
 import com.iji.app.data.db.LedgerEntity
 import com.iji.app.data.db.LedgerMergeResult
+import com.iji.app.data.importer.ImportAccountResolver
 import com.iji.app.data.model.Account
+import com.iji.app.data.model.AccountType
 import com.iji.app.data.model.Budget
 import com.iji.app.data.model.BudgetPeriodType
 import com.iji.app.data.model.BudgetProgress
@@ -18,10 +20,12 @@ import com.iji.app.data.model.Currency
 import com.iji.app.data.model.CurrencyDisplay
 import com.iji.app.data.model.ImportBatch
 import com.iji.app.data.model.ImportPayload
+import com.iji.app.data.model.RecordSource
 import com.iji.app.data.model.ReimburseState
 import com.iji.app.data.model.RecurrenceFreq
 import com.iji.app.data.model.RecurringRule
 import com.iji.app.data.model.Transaction
+import com.iji.app.data.model.netCents
 import com.iji.app.ai.BillDraft
 import com.iji.app.data.model.PaymentSplit
 import com.iji.app.data.model.TransactionType
@@ -97,21 +101,6 @@ data class MonthUiState(
      * Boolean（那会先于下游聚合结果到达，冷启动就闪一下空态）。
      */
     val loaded: Boolean = false,
-)
-
-/**
- * 退款溯源 / 退款候选的共享索引（由当前账本全量流水派生）。
- *
- * 首页与每个记一笔面板都要按 id 反查原账单、算已退金额、列最近支出候选。
- * 这些计算原先散落在各 Composable 的 `remember(allTx)` 里，启动瞬间同一份数据
- * 被遍历多遍且都在主线程；现在由 ViewModel 在 Default 线程算一次，多处只读。
- */
-data class RefundView(
-    val byId: Map<Long, Transaction> = emptyMap(),
-    /** 原账单 id → 已退金额（分，正数，可能由多笔退款累加） */
-    val refundedBySource: Map<Long, Long> = emptyMap(),
-    /** 可退的正向支出，按写入顺序倒排（最近消费最可能被退） */
-    val candidates: List<Transaction> = emptyList(),
 )
 
 /**
@@ -322,6 +311,32 @@ class MainViewModel : ViewModel() {
     suspend fun isAccountNameTaken(name: String, excludeId: Long? = null): Boolean =
         accountRepository.existsByName(name, excludeId)
 
+    /**
+     * 导入前补建缺失的资产账户：文件里的「微信零钱 / 招商银行」多半应用里还没有，
+     * 不先建出来，写账单的 adjustBalance 会对着不存在的账户空转，余额永远对不上。
+     *
+     * 账户名直接当 iconKey 用：assets 里有同名 logo 就显示真 logo，没有则回落自绘徽章；
+     * 分类按名字关键词推断（银行 / 网银 / 信用…），与手动添加账户的归类口径一致。
+     *
+     * @return 本次实际新建的账户名，导入完成提示与预览页展示用
+     */
+    suspend fun ensureImportAccounts(names: Collection<String>): List<String> {
+        val created = mutableListOf<String>()
+        ImportAccountResolver.distinctNames(names).forEach { name ->
+            if (!accountRepository.existsByName(name)) {
+                accountRepository.add(
+                    name = name,
+                    subName = "",
+                    iconKey = name,
+                    balanceCents = 0L,
+                    category = AccountType.typeOf(name).name,
+                )
+                created += name
+            }
+        }
+        return created
+    }
+
     /** 删除账户 */
     fun deleteAccount(account: Account) {
         viewModelScope.launch {
@@ -332,7 +347,8 @@ class MainViewModel : ViewModel() {
     /** 更新账户 */
     fun updateAccount(account: Account) {
         viewModelScope.launch {
-            accountRepository.update(account)
+            val oldName = accountRepository.update(account)
+            if (oldName != null) migrateAccountNameReferences(oldName, account.name)
         }
     }
 
@@ -343,7 +359,23 @@ class MainViewModel : ViewModel() {
      * 页面在「保存后立刻返回」的场景需要确定写成功再离开（否则返回后列表可能还是旧值）。
      */
     suspend fun updateAccountNow(account: Account) {
-        accountRepository.update(account)
+        val oldName = accountRepository.update(account)
+        if (oldName != null) migrateAccountNameReferences(oldName, account.name)
+    }
+
+    /**
+     * 账户改名后迁移 **Room 之外**的账户名引用：记账模板（DataStore）与
+     * 自动记账的用户映射（SharedPreferences）。Room 内的账单 / 周期规则已由
+     * [com.iji.app.data.db.AccountDao.updateWithRenameCascade] 在同事务里级联。
+     *
+     * 失败只记日志：账户行与账单已经改完，这两处引用即便迁移失败也不该把保存流程打断。
+     */
+    private suspend fun migrateAccountNameReferences(oldName: String, newName: String) {
+        val context = BudgetComponents.contextOrNull() ?: return
+        runCatching {
+            TemplateRepository.reassignAccount(context, oldName, newName)
+            com.iji.app.autorecord.AutoAssetSource.reassignAsset(context, oldName, newName)
+        }.onFailure { Log.w("MainViewModel", "账户改名迁移模板/自动记账映射失败", it) }
     }
 
     /** 资产页拖动排序：按新的展示顺序重写账户 sortOrder */
@@ -626,20 +658,6 @@ class MainViewModel : ViewModel() {
             // 首屏数据：ViewModel 构造即开始订阅，不再等 Compose 首帧来 collect
             .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    /** 退款索引：由 [transactions] 派生，Default 线程只算一次，首页与各记一笔面板共享 */
-    val refundView: StateFlow<RefundView> = transactions.map { list ->
-        RefundView(
-            byId = list.associateBy { it.id },
-            refundedBySource = list.filter { it.refundOfId != 0L }
-                .groupBy { it.refundOfId }
-                .mapValues { (_, refunds) -> refunds.sumOf { kotlin.math.abs(it.amountCents) } },
-            candidates = list.filter { it.type == TransactionType.EXPENSE && it.amountCents > 0L }
-                .sortedByDescending { it.id },
-        )
-    }
-        .flowOn(Dispatchers.Default)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), RefundView())
-
     /**
      * 导出用：直接从库读当前账本全量流水。
      *
@@ -667,6 +685,30 @@ class MainViewModel : ViewModel() {
      */
     fun transactionsByTag(tag: String): Flow<List<Transaction>> =
         repository.transactions.map { list -> list.filter { tag in it.tags } }
+
+    /**
+     * 全库按 id 取单笔（跨账本）：账单详情页用。
+     *
+     * 不能用 [transactions]——它只含**当前账本**，从标签下钻或关联账单跳过来时
+     * 目标账单可能属于别的账本，用当前账本流会把存在的账单误报成「已删除」。
+     */
+    fun transactionById(id: Long): Flow<Transaction?> =
+        repository.transactions.map { list -> list.firstOrNull { it.id == id } }
+
+    /**
+     * 按 id 批量取（跨账本，保持传入顺序）：关联账单列表用。
+     *
+     * 已被删除的 id 直接跳过 —— 关联是弱引用，删掉对方就少一行，不能因此报错或留空壳。
+     */
+    fun transactionsByIds(ids: List<Long>): Flow<List<Transaction>> =
+        repository.transactions.map { all ->
+            if (ids.isEmpty()) {
+                emptyList()
+            } else {
+                val byId = all.associateBy { it.id }
+                ids.mapNotNull { byId[it] }
+            }
+        }
 
     /** 账单读取失败后重试：自增 tick 重建 Room 订阅 */
     fun retryLoadTransactions() {
@@ -728,10 +770,10 @@ class MainViewModel : ViewModel() {
         monthTransactions.map { (month, inMonth) ->
             val expenseTxs = inMonth.filter { it.type == TransactionType.EXPENSE }
             val incomeTxs = inMonth.filter { it.type == TransactionType.INCOME }
-            // 收支统计：剔除「不计入收支」
-            val statsExpense = expenseTxs.filter { !it.excludeFromStats }.sumOf { it.amountCents }
+            // 收支统计：剔除「不计入收支」；支出按净额（扣除挂在账单上的已退部分）
+            val statsExpense = expenseTxs.filter { !it.excludeFromStats }.sumOf { it.netCents }
             // 预算进度：剔除「不计入预算」
-            val budgetExpense = expenseTxs.filter { !it.excludeFromBudget }.sumOf { it.amountCents }
+            val budgetExpense = expenseTxs.filter { !it.excludeFromBudget }.sumOf { it.netCents }
             val summaries = inMonth
                 .groupBy { it.date }
                 .toSortedMap(compareByDescending { it })
@@ -739,14 +781,14 @@ class MainViewModel : ViewModel() {
                     DaySummary(
                         date = date,
                         transactions = txs.sortedByDescending { it.id },
-                        expenseCents = txs.filter { it.type == TransactionType.EXPENSE && !it.excludeFromStats }.sumOf { it.amountCents },
+                        expenseCents = txs.filter { it.type == TransactionType.EXPENSE && !it.excludeFromStats }.sumOf { it.netCents },
                         incomeCents = txs.filter { it.type == TransactionType.INCOME }.sumOf { it.amountCents },
                     )
                 }
             val expenseByCategory = inMonth
                 .filter { it.type == TransactionType.EXPENSE && !it.excludeFromStats }
                 .groupBy { it.categoryId }
-                .map { (id, txs) -> CategoryStat(id, txs.sumOf { it.amountCents }) }
+                .map { (id, txs) -> CategoryStat(id, txs.sumOf { it.netCents }) }
                 .sortedByDescending { it.totalCents }
             MonthUiState(
                 summaries = summaries,
@@ -797,7 +839,7 @@ class MainViewModel : ViewModel() {
                 val inMonth = list.filter { YearMonth.from(it.date) == month }
                 MonthStat(
                     month = month,
-                    expenseCents = inMonth.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amountCents },
+                    expenseCents = inMonth.filter { it.type == TransactionType.EXPENSE }.sumOf { it.netCents },
                     incomeCents = inMonth.filter { it.type == TransactionType.INCOME }.sumOf { it.amountCents },
                 )
             }
@@ -837,10 +879,10 @@ class MainViewModel : ViewModel() {
         transferToAccount: String = "",
         /** 组合付款拆分明细；非空时余额按它逐账户联动，account 仅作首选账户展示 */
         splits: List<PaymentSplit> = emptyList(),
-        /** 退款溯源：本笔退款所关联的原消费账单 id；0 = 无关联。不参与任何金额聚合 */
-        refundOfId: Long = 0L,
         /** 当天的第几分钟；-1 = 只记到天（导入 / 周期记账这类没有时分来源的入口用默认值） */
         minuteOfDay: Int = -1,
+        /** 记录方式：默认手动记账，周期规则 / 导入等入口各自显式指定 */
+        recordSource: RecordSource = RecordSource.MANUAL,
         /** 写入成功回调（带新账单 id），用于「撤销」这类需要定位的场景 */
         onSaved: ((Long) -> Unit)? = null,
     ) {
@@ -871,8 +913,8 @@ class MainViewModel : ViewModel() {
                     reimburseState = reimburseState,
                     reconciled = reconciled,
                     splits = splits,
-                    refundOfId = refundOfId,
                     minuteOfDay = minuteOfDay,
+                    recordSource = recordSource,
                 )
             )
             onSaved?.invoke(id)
@@ -892,12 +934,11 @@ class MainViewModel : ViewModel() {
         writeTransaction(repository, accountRepository, tx)
 
     /**
-     * 截屏批量导入：逐笔 await 写入，回报**真实的**成功 / 失败数。
+     * 图片批量导入：逐笔 await 写入，回报真实的成功 / 失败数。
      *
-     * 与 CSV 那套（`importCsv` 等，fire-and-forget + 同步计数）刻意不同 ——
-     * 预览导入是用户在核对之后按下的，必须给一个可信结果，单笔失败也不该被静默吞掉。
+     * 预览导入是用户核对后才按下的，单笔失败不能被静默吞掉（与 CSV 那套 fire-and-forget 刻意不同）。
      *
-     * @param account 该批账单的统一账户（截屏来自哪个 App 就记哪个账户）；草稿自带账户时优先用草稿的
+     * @param account 整批统一账户；草稿自带账户时优先用草稿的
      */
     fun importDrafts(
         drafts: List<BillDraft>,
@@ -914,8 +955,18 @@ class MainViewModel : ViewModel() {
             val ledger = targetLedger ?: currentLedger.value
             val ids = mutableListOf<Long>()
             val written = mutableListOf<Transaction>()
+            // 先补建缺失账户再写账单（转账的转入方账户同样可能不存在）
+            ensureImportAccounts(
+                ImportAccountResolver.usedAccountNames(
+                    account,
+                    drafts.map { it.account } + drafts.map { it.transferToAccount },
+                ),
+            )
             drafts.forEach { draft ->
-                if (draft.amountCents == 0L) {
+                // 转账缺转入账户：只扣转出方会让账不平，宁可回报失败让用户回预览页补
+                val transferIncomplete =
+                    draft.type == TransactionType.TRANSFER && draft.transferToAccount.isBlank()
+                if (draft.amountCents == 0L || transferIncomplete) {
                     failed++
                     return@forEach
                 }
@@ -929,6 +980,8 @@ class MainViewModel : ViewModel() {
                     account = account.ifBlank { draft.account },
                     date = draft.date,
                     ledgerId = ledger,
+                    transferToAccount = draft.transferToAccount,
+                    recordSource = RecordSource.IMPORT,
                 )
                 runCatching { persistNewTransaction(tx) }
                     .onSuccess { id -> ids += id; written += tx.copy(id = id) }
@@ -975,17 +1028,18 @@ class MainViewModel : ViewModel() {
         transferToAccount: String = "",
         /** 组合付款拆分明细；空列表 = 单一账户 */
         splits: List<PaymentSplit> = emptyList(),
-        refundOfId: Long = 0L,
         /** 当天的第几分钟；null = 沿用原账单的值（改日期不该顺手把时分抹成"未指定"） */
         minuteOfDay: Int? = null,
     ) {
         if (amountCents == 0L) return
+        // 退款标注挂在本账单上：新金额低于已退额会让净额为负，先去撤销退款
+        if (amountCents < old.refundedCents) return
         viewModelScope.launch {
             // 回滚旧账单对账户的影响（旧账单可能也是组合付款，必须按它自己的拆分回滚）
             adjustAccountBalance(
                 old.account, old.type, old.amountCents,
                 reverse = true, transferToAccount = old.transferToAccount,
-                splits = old.splits,
+                splits = old.splits, refundedCents = old.refundedCents,
             )
             // 更新账单
             repository.update(
@@ -1011,14 +1065,14 @@ class MainViewModel : ViewModel() {
                     reimburseState = reimburseState,
                     reconciled = reconciled,
                     splits = splits,
-                    refundOfId = refundOfId,
                     minuteOfDay = minuteOfDay ?: old.minuteOfDay,
                 )
             )
-            // 应用新账单对账户的影响
+            // 应用新账单对账户的影响（退款标注不变，编辑改不了它）
             adjustAccountBalance(
                 account, type, amountCents,
                 transferToAccount = transferToAccount, splits = splits,
+                refundedCents = old.refundedCents,
             )
             // 改金额/改分类都可能越过阈值，同样实时检查一次
             // 账本取**保存后的账本**（可能被改成别的账本）
@@ -1034,10 +1088,18 @@ class MainViewModel : ViewModel() {
     fun deleteTransaction(tx: Transaction) {
         viewModelScope.launch {
             repository.delete(tx)
+            // 顺手摘掉别处的反向关联，否则对方的「关联账单」会留下一个打不开的空行
+            if (tx.relatedIds.isNotEmpty()) {
+                repository.byIds(tx.relatedIds).forEach { other ->
+                    if (tx.id in other.relatedIds) {
+                        repository.update(other.copy(relatedIds = other.relatedIds - tx.id))
+                    }
+                }
+            }
             adjustAccountBalance(
                 tx.account, tx.type, tx.amountCents,
                 reverse = true, transferToAccount = tx.transferToAccount,
-                splits = tx.splits,
+                splits = tx.splits, refundedCents = tx.refundedCents,
             )
         }
     }
@@ -1050,6 +1112,60 @@ class MainViewModel : ViewModel() {
      */
     fun setReimburseState(tx: Transaction, state: ReimburseState) {
         viewModelScope.launch { repository.update(tx.copy(reimburseState = state)) }
+    }
+
+    /**
+     * 只改**不影响余额**的字段：备注 / 标签 / 附件 / 报销标记 / 统计与预算口径。
+     *
+     * 直接整行覆盖而不走 [updateTransaction]：那条路径会先回滚再重放账户余额，
+     * 对这几个字段纯属空转。改金额 / 账户 / 日期 / 账本仍必须走 [updateTransaction]。
+     */
+    fun setBillDetails(
+        tx: Transaction,
+        note: String = tx.note,
+        tags: List<String> = tx.tags,
+        attachments: List<String> = tx.attachments,
+        reimburse: Boolean = tx.reimburse,
+        excludeFromStats: Boolean = tx.excludeFromStats,
+        excludeFromBudget: Boolean = tx.excludeFromBudget,
+        relatedIds: List<Long> = tx.relatedIds,
+    ) {
+        viewModelScope.launch {
+            repository.update(
+                tx.copy(
+                    note = note.trim(),
+                    relatedIds = relatedIds,
+                    tags = tags,
+                    attachments = attachments,
+                    reimburse = reimburse,
+                    excludeFromStats = excludeFromStats,
+                    excludeFromBudget = excludeFromBudget,
+                ),
+            )
+        }
+    }
+
+    /**
+     * 关联账单：**双向**维护 —— 对方也记下这边，否则从对方详情页看不到这笔。
+     *
+     * 纯弱引用（不动金额、不进统计），所以直接整行覆盖，不走 [updateTransaction]。
+     */
+    fun setRelatedBills(tx: Transaction, ids: List<Long>) {
+        val target = ids.distinct().filter { it != tx.id && it != 0L }
+        viewModelScope.launch {
+            repository.update(tx.copy(relatedIds = target))
+            val added = target.toSet() - tx.relatedIds.toSet()
+            val removed = tx.relatedIds.toSet() - target.toSet()
+            if (added.isEmpty() && removed.isEmpty()) return@launch
+            repository.byIds(added + removed).forEach { other ->
+                val next = if (other.id in added) {
+                    (other.relatedIds + tx.id).distinct()
+                } else {
+                    other.relatedIds - tx.id
+                }
+                if (next != other.relatedIds) repository.update(other.copy(relatedIds = next))
+            }
+        }
     }
 
     // ── 对账 ──
@@ -1091,6 +1207,7 @@ class MainViewModel : ViewModel() {
         reverse: Boolean = false,
         transferToAccount: String = "",
         splits: List<PaymentSplit> = emptyList(),
+        refundedCents: Long = 0L,
     ) {
         balanceDeltas(
             account = account,
@@ -1099,7 +1216,23 @@ class MainViewModel : ViewModel() {
             reverse = reverse,
             transferToAccount = transferToAccount,
             splits = splits,
+            refundedCents = refundedCents,
         ).forEach { (name, delta) -> accountRepository.adjustBalance(name, delta) }
+    }
+
+    /**
+     * 标注 / 修改 / 撤销退款：更新 [Transaction.refundedCents] 并把差额退回账户
+     * （组合付款时退回首选账户）。不动 reimburseState，报销核销是独立动作。
+     */
+    fun setRefundedCents(tx: Transaction, refundedCents: Long) {
+        if (tx.type != TransactionType.EXPENSE || tx.account.isBlank()) return
+        val clamped = refundedCents.coerceAtLeast(0L)
+        val diff = clamped - tx.refundedCents
+        if (diff == 0L) return
+        viewModelScope.launch {
+            repository.update(tx.copy(refundedCents = clamped))
+            accountRepository.adjustBalance(tx.account, diff)
+        }
     }
 
     // ── 按时间条件 / 全部删除账单 ──
@@ -1213,6 +1346,7 @@ class MainViewModel : ViewModel() {
                 reverse = true,
                 transferToAccount = tx.transferToAccount,
                 splits = tx.splits,
+                refundedCents = tx.refundedCents,
             ).forEach { (name, delta) -> deltas[name] = (deltas[name] ?: 0L) + delta }
         }
 
@@ -1273,7 +1407,7 @@ class MainViewModel : ViewModel() {
                 }
                 day.copy(
                     transactions = filtered,
-                    expenseCents = filtered.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amountCents },
+                    expenseCents = filtered.filter { it.type == TransactionType.EXPENSE }.sumOf { it.netCents },
                     incomeCents = filtered.filter { it.type == TransactionType.INCOME }.sumOf { it.amountCents },
                 )
             }.filter { it.transactions.isNotEmpty() }
@@ -1434,6 +1568,7 @@ class MainViewModel : ViewModel() {
                     // 用规则自己的账本，而不是「生成时打开的账本」——
                     // 否则用户切到别的账本时，房租会被记到工作账本里
                     ledgerId = rule.ledgerId,
+                    recordSource = RecordSource.RECURRING,
                 )
                 // 更新下次执行日期（内存 + 数据库持久化，避免重启后重复生成）
                 val nextDate = when (rule.freq) {
@@ -1494,6 +1629,10 @@ class MainViewModel : ViewModel() {
             var failed = failedCount
             val ids = mutableListOf<Long>()
             val written = mutableListOf<Transaction>()
+            // 先补建缺失账户再写账单，否则余额调整会落在不存在的账户上
+            ensureImportAccounts(
+                ImportAccountResolver.usedAccountNames(account, transactions.map { it.account }),
+            )
             transactions.forEach { tx ->
                 if (tx.amountCents == 0L) {
                     failed++
@@ -1503,6 +1642,7 @@ class MainViewModel : ViewModel() {
                     id = 0L,
                     ledgerId = ledger,
                     account = account.takeIf { it.isNotBlank() } ?: tx.account,
+                    recordSource = RecordSource.IMPORT,
                 )
                 runCatching { persistNewTransaction(target) }
                     .onSuccess { id -> ids += id; written += target.copy(id = id) }

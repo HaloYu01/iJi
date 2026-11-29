@@ -411,7 +411,8 @@ object NotificationHelper {
             hintTitle = title.take(8),
             clickIntent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                putExtra(EXTRA_NAV_ROUTE, Routes.SCREENSHOT_IMPORT)
+                // 识屏结果落导入预览页（原截屏批量导入页已下线）
+                putExtra(EXTRA_NAV_ROUTE, Routes.BILL_IMPORT_PREVIEW)
             },
             ongoing = true,
             // 识别一般 10 秒内结束；给到 2 分钟覆盖 OCR/AI 慢的情况，

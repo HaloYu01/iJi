@@ -9,9 +9,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -29,12 +31,18 @@ import com.iji.app.ai.AiPromptKind
 import com.iji.app.ui.components.IjiFormCard
 import com.iji.app.ui.components.IjiTextAction
 import com.iji.app.ui.components.LocalSnackbarController
+import com.iji.app.ui.components.ijiIconFocusRing
 import com.iji.app.ui.components.ijiTopBarContentPadding
 import com.iji.app.ui.mine.MineSubPage
+import com.iji.app.ui.theme.IjiIconSize
 import com.iji.app.ui.theme.LocalDimens
 import com.iji.app.ui.theme.Radius
 import com.iji.app.ui.theme.TextSecondary
+import com.iji.app.ui.theme.minTouchTarget
+import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.extended.Ok
 
 /**
  * 单条提示词的编辑页（提示词与规则 → 某一种提示词）。
@@ -84,7 +92,18 @@ fun PromptEditScreen(kindKey: String, onBack: () -> Unit) {
         title = kind.title,
         onBack = onBack,
         endAction = {
-            IjiTextAction(text = "保存", onClick = { save() }, enabled = dirty, compact = true)
+            IconButton(
+                onClick = { save() },
+                enabled = dirty,
+                modifier = Modifier.minTouchTarget().ijiIconFocusRing(),
+            ) {
+                Icon(
+                    MiuixIcons.Ok,
+                    contentDescription = "保存",
+                    tint = if (dirty) MaterialTheme.colorScheme.onSurface else TextSecondary,
+                    modifier = Modifier.size(IjiIconSize.Action),
+                )
+            }
         },
     ) {
         Column(

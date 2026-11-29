@@ -16,7 +16,7 @@ package com.iji.app.autorecord
  * | 80|银行卡尾号|`...(1234)` 取下 4 位，资产名或备注包含它|
  * | 70|文本相似度|Dice + LCS，尾号 +0.30、银行一致 +0.25 / 冲突 −0.15|
  * | 65|场景词典|零钱/零钱通→微信，余额宝/花呗→支付宝，白条→京东…|
- * | 60|平台默认|该平台名下的第一张资产|
+ * | 60|平台默认|仅纯渠道词（无银行名/尾号）时取该平台第一张资产|
  * | — |不猜|null，交给确认卡让用户手选|
  *
  * 关键自律：**匹配不到就返回 null**，绝不自动建账户、绝不硬塞一个近似名字。
@@ -185,10 +185,11 @@ object AutoAssetMatcher {
             // 仍未命中就继续往下走默认
         }
 
-        // 60 平台默认：该平台名下的第一张资产
+        // 60 平台默认：只用于纯渠道词。带银行名或卡号尾号却没匹配上时不猜，
+        // 否则会把「中国银行储蓄卡(8888)」静默记成微信/支付宝
         val platformToken = SCENE.firstOrNull { it.first == platform }?.first
             ?: platform.takeIf { it.isNotBlank() }
-        if (platformToken != null) {
+        if (platformToken != null && tail.isEmpty() && bank == null) {
             assets.firstOrNull { a ->
                 normalize(a.name).contains(normalize(platformToken)) ||
                     normalize(a.subName).contains(normalize(platformToken))

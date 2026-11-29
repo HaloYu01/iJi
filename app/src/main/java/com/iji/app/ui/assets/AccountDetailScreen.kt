@@ -57,7 +57,6 @@ import com.iji.app.data.model.Transaction
 import com.iji.app.data.model.TransactionType
 import com.iji.app.data.repository.CategoryCatalog
 import com.iji.app.ui.add.AddTransactionSheet
-import com.iji.app.ui.components.BillDetailDialog
 import com.iji.app.ui.components.ContentState
 import com.iji.app.ui.components.IjiTextAction
 import com.iji.app.ui.components.LocalSnackbarController
@@ -76,6 +75,7 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import com.kyant.capsule.ContinuousRoundedRectangle
 import top.yukonga.miuix.kmp.icon.extended.ChevronBackward
 import top.yukonga.miuix.kmp.icon.extended.ChevronForward
+import top.yukonga.miuix.kmp.icon.extended.More
 import java.time.LocalDate
 import com.iji.app.ui.util.sharedMainViewModel
 
@@ -85,6 +85,7 @@ fun AccountDetailScreen(
     accountId: Long,
     onBack: () -> Unit = {},
     onNavigateEdit: (Long) -> Unit = {},
+    onNavigateBillDetail: (Long) -> Unit = {},
     onNavigateReconcile: (String) -> Unit = {},
     app: MainViewModel = sharedMainViewModel(),
     viewModel: AssetsViewModel = viewModel(
@@ -146,8 +147,6 @@ fun AccountDetailScreen(
     }
     // 附件查看器：账单 + 从第几张开始看
     var viewingAttachments by remember { mutableStateOf<Pair<Transaction, Int>?>(null) }
-    var detailTx by remember { mutableStateOf<Transaction?>(null) }
-    var editTx by remember { mutableStateOf<Transaction?>(null) }
 
     // 导出该账户全部交易为 CSV（保存位置由系统选择器决定）
     val exportLauncher = rememberLauncherForActivityResult(
@@ -375,12 +374,13 @@ fun AccountDetailScreen(
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                             )
                             txs.forEachIndexed { index, tx ->
+                                // 从文字起点起画（14 卡内边距 + 40 图标 + 12 间距），左侧图标区留白
                                 if (index > 0) Box(
-                                    Modifier.fillMaxWidth().height(0.5.dp)
+                                    Modifier.fillMaxWidth().padding(start = 66.dp).height(0.5.dp)
                                         .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)),
                                 )
                                 TransactionRow(
-                                    modifier = Modifier.clickable { detailTx = tx },
+                                    modifier = Modifier.clickable { onNavigateBillDetail(tx.id) },
                                     tx = tx,
                                     subtitle = runCatching { CategoryCatalog.of(tx.categoryId).name }
                                         .getOrDefault(tx.categoryId),
@@ -462,36 +462,6 @@ fun AccountDetailScreen(
         prefillAccount = account?.name,
     )
 
-    BillDetailDialog(
-        tx = detailTx,
-        onDismiss = { detailTx = null },
-        onEdit = {
-            detailTx = null
-            editTx = it
-        },
-    )
-
-    AddTransactionSheet(
-        show = editTx != null,
-        existing = editTx,
-        onDismiss = { editTx = null },
-        onConfirm = { draft ->
-            editTx?.let { tx ->
-                app.updateTransaction(
-                    tx, draft.type, draft.categoryId, draft.amountCents, draft.note,
-                    draft.account, draft.tags, draft.date, draft.excludeFromStats,
-                    draft.excludeFromBudget, draft.reimburse, draft.discountCents, draft.attachments,
-                    draft.merchant, draft.counterparty, draft.counterpartyContact, draft.counterpartyOrg,
-                    draft.reimburseState, draft.reconciled,
-                    ledgerId = draft.ledgerId, transferToAccount = draft.transferToAccount,
-                    splits = draft.splits, refundOfId = draft.refundOfId,
-                    minuteOfDay = draft.minuteOfDay,
-                )
-            }
-            editTx = null
-        },
-    )
-
     val viewing = viewingAttachments
     com.iji.app.ui.components.AttachmentViewerDialog(
         show = viewing != null,
@@ -504,19 +474,16 @@ fun AccountDetailScreen(
 /** 账户详情首屏交易条数；每次「加载更多」再追加同样条数 */
 private const val DETAIL_PAGE_SIZE = 30
 
-/** Miuix 风格点状图标：三个横向小圆点 */
+/** 账户菜单触发钮图标：miuix More（横向三点） */
 @Composable
 private fun ThreeDotsIcon(
     modifier: Modifier = Modifier,
     tint: Color = TextSecondary,
 ) {
-    Row(
+    Icon(
+        MiuixIcons.More,
+        contentDescription = null,
+        tint = tint,
         modifier = modifier.size(20.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally),
-    ) {
-        repeat(3) {
-            Box(modifier = Modifier.size(3.dp).background(tint, CircleShape))
-        }
-    }
+    )
 }

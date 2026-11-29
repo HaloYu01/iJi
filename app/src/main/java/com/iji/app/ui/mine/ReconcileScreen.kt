@@ -68,7 +68,7 @@ const val RECONCILE_ALL_ACCOUNTS = "全部账户"
  * - 顶部可切换账户作用域（默认「全部账户」，从某个账户进来时预选该账户）；
  *   组合付款按**参与账户**归属，与账户详情页口径一致；
  * - 每笔右侧「对账」按钮逐笔标记；「全部对账」批量标记；
- * - 打开「显示已对账」可看到已打勾的账单并**取消对账**（标记错了要能撤回）。
+ * - 「已对账」筛选胶囊勾上后可看到已打勾的账单并**取消对账**（标记错了要能撤回）。
  */
 @Composable
 fun ReconcileScreen(
@@ -166,7 +166,7 @@ fun ReconcileScreen(
                         Spacer(Modifier.height(10.dp))
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             FilterChip(
-                                label = if (showDone) "隐藏已对账" else "显示已对账",
+                                label = "已对账",
                                 active = showDone,
                                 onClick = { showDone = !showDone },
                             )
@@ -254,7 +254,7 @@ fun ReconcileScreen(
     ) {
         Text(
             "把当前范围内 ${pending.size} 笔账单标记为已对账？\n" +
-                "标记后可在「显示已对账」里逐笔取消。",
+                "标记后可在「已对账」筛选里逐笔取消。",
             style = MaterialTheme.typography.bodyMedium,
             color = TextSecondary,
         )
@@ -284,8 +284,8 @@ private fun ReconcileRow(
             }
             Spacer(Modifier.width(8.dp))
             FilterChip(
-                label = if (reconciled) "取消" else "对账",
-                active = !reconciled,
+                label = if (reconciled) "已对账" else "对账",
+                active = reconciled,
                 onClick = onToggle,
             )
         }

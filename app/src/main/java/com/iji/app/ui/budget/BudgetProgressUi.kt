@@ -17,17 +17,14 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.iji.app.data.model.BudgetAlertLevel
 import com.iji.app.data.model.BudgetProgress
+import com.iji.app.ui.theme.AppleOrange
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
- * 「接近超支」的琥珀色。
- *
- * Miuix 稳定版没有 warning/alert 语义色（官方红色状态角色是 error），
- * 因此中间态用应用自有色，不伪造框架 token。
- *
- * internal：首页概览卡的状态底色与进度条填充共用同一琥珀，保证同一状态一个色。
+ * 「接近超支」的琥珀色。Miuix 无 warning 语义色（官方红色角色是 error），
+ * 中间态用应用自有色、不伪造框架 token。首页概览卡与进度条共用同一琥珀。
  */
-internal val NearLimitColor = Color(0xFFFF9F0A)
+internal val NearLimitColor = AppleOrange
 
 /** 按当前级别取进度条颜色（MiuixTheme.colorScheme 是 @Composable，故本函数也需 @Composable） */
 @Composable

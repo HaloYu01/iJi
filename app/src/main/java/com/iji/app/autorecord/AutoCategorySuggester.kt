@@ -12,7 +12,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * 分类建议：历史（同商户上次分类）→ 用户规则 → 内置关键词 → AI（可选）→ 默认。
+ * 分类建议：按「匹配优先级」页配置的层级顺序逐个尝试，
  * 候选分类必须存在于用户当前分类表且类型匹配，避免悬空 ID。
  */
 object AutoCategorySuggester {
@@ -22,35 +22,42 @@ object AutoCategorySuggester {
             return CategoryCatalog.ofType(TransactionType.TRANSFER).firstOrNull()?.id ?: "transfer"
         }
 
-        // 1. 历史：商户优先，商户为空时用备注（早期数据商户写在 note 里）
         val key = draft.merchant.ifBlank { draft.remark }.trim()
-        if (key.length >= 2) {
-            val history = runCatching {
-                withContext(Dispatchers.IO) {
-                    DbProvider.database.transactionDao().latestCategoryByKey(key, draft.type.name)
-                }
-            }.getOrNull()
-            if (history != null && exists(history, draft.type)) return history
-        }
-
         val text = "${draft.merchant} ${draft.remark}".lowercase()
+        val disabled = AutoCategoryPriorityStore.disabled(context)
 
-        // 2. 用户规则：优先级高于内置表，用来纠正内置表判错的场景
+        for (layer in AutoCategoryPriorityStore.order(context)) {
+            if (layer in disabled) continue
+            when (layer) {
+                AutoCategoryPriorityStore.HISTORY -> historyCategory(key, draft.type)?.let { return it }
+                AutoCategoryPriorityStore.USER_RULE -> userRuleCategory(context, text, draft.type)?.let { return it }
+                AutoCategoryPriorityStore.BUILTIN -> builtinCategory(text, draft.type)?.let { return it }
+                AutoCategoryPriorityStore.AI -> aiSuggest(context, draft)?.let { return it }
+                AutoCategoryPriorityStore.DEFAULT -> return CategoryDefaults.fallbackId(draft.type)
+            }
+        }
+        // 默认层被关掉时也要有合法分类，否则确认卡没有可选的分类
+        return CategoryDefaults.fallbackId(draft.type)
+    }
+
+    /** 历史：商户优先，商户为空时用备注（早期数据商户写在 note 里） */
+    private suspend fun historyCategory(key: String, type: TransactionType): String? {
+        if (key.length < 2) return null
+        val history = runCatching {
+            withContext(Dispatchers.IO) {
+                DbProvider.database.transactionDao().latestCategoryByKey(key, type.name)
+            }
+        }.getOrNull() ?: return null
+        return history.takeIf { exists(it, type) }
+    }
+
+    /** 用户规则：用来纠正内置表判错的场景 */
+    private fun userRuleCategory(context: Context, text: String, type: TransactionType): String? =
         AutoCategoryRuleStore.list(context).firstOrNull { rule ->
             rule.keyword.isNotBlank() &&
                 text.contains(rule.keyword.lowercase()) &&
-                exists(rule.categoryId, draft.type)
-        }?.let { return it.categoryId }
-
-        // 3. 内置关键词
-        builtinCategory(text, draft.type)?.let { return it }
-
-        // 4. AI：只有用户主动开了 AI 才会发请求，未配置/超时/失败都直接落默认
-        aiSuggest(context, draft)?.let { return it }
-
-        // 5. 默认
-        return CategoryDefaults.fallbackId(draft.type)
-    }
+                exists(rule.categoryId, type)
+        }?.categoryId
 
     /**
      * 仅按内置关键词表归类（不查历史、不调 AI）。

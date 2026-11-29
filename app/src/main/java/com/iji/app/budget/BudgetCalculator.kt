@@ -7,6 +7,7 @@ import com.iji.app.data.model.BudgetPeriod
 import com.iji.app.data.model.BudgetPeriodType
 import com.iji.app.data.model.BudgetProgress
 import com.iji.app.data.model.PaceStatus
+import com.iji.app.data.model.WeekStart
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.temporal.WeekFields
@@ -21,11 +22,15 @@ object BudgetCalculator {
      *
      * key 同时用于「同一周期」的防重复提醒，因此必须**在同一周期内保持稳定**：
      * - MONTH → `2026-10`
-     * - WEEK  → `2026-W42`（ISO 周，周一为首日）
+     * - WEEK  → `2026-W42`（ISO 周，周一为首日；非周一起点为 `week:<起点epochDay>`）
      * - YEAR  → `2026`
      * - CUSTOM→ `custom:<start>-<end>`
      */
-    fun periodOf(budget: Budget, at: LocalDate = LocalDate.now()): BudgetPeriod {
+    fun periodOf(
+        budget: Budget,
+        at: LocalDate = LocalDate.now(),
+        weekStartDay: Int = WeekStart.MONDAY,
+    ): BudgetPeriod {
         val start: LocalDate
         val end: LocalDate
         val key: String
@@ -37,12 +42,19 @@ object BudgetCalculator {
                 key = "%04d-%02d".format(ym.year, ym.monthValue)
             }
             BudgetPeriodType.WEEK -> {
-                val wf = WeekFields.ISO
-                val week = at.get(wf.weekOfWeekBasedYear())
-                val weekYear = at.get(wf.weekBasedYear())
-                start = at.with(wf.dayOfWeek(), 1) // ISO 第 1 天 = 周一
-                end = start.plusDays(6)
-                key = "%04d-W%02d".format(weekYear, week)
+                if (weekStartDay == WeekStart.MONDAY) {
+                    val wf = WeekFields.ISO
+                    val week = at.get(wf.weekOfWeekBasedYear())
+                    val weekYear = at.get(wf.weekBasedYear())
+                    start = at.with(wf.dayOfWeek(), 1) // ISO 第 1 天 = 周一
+                    end = start.plusDays(6)
+                    key = "%04d-W%02d".format(weekYear, week)
+                } else {
+                    // 非周一起点没有 ISO 周号可用：key 取周期起点日，同一周期内天然稳定唯一
+                    start = WeekStart.startOf(at, weekStartDay)
+                    end = start.plusDays(6)
+                    key = "week:${start.toEpochDay()}"
+                }
             }
             BudgetPeriodType.YEAR -> {
                 start = LocalDate.of(at.year, 1, 1)

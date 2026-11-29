@@ -25,6 +25,13 @@ object AppMaterialSettings {
     const val BALANCED = "balanced"
     const val NONE = "none"
 
+    // 液态玻璃件（顶栏按钮 / 底栏 / 菜单）的统一面底与文字色：浅深各一档。
+    // 之前三个组件各写各的 hex，收敛到一处，避免某个玻璃件悄悄偏色。
+    val GlassSurfaceLight = Color(0xFFFAFAFA)
+    val GlassSurfaceDark = Color(0xFF242424)
+    val GlassInkLight = Color(0xFF1A1A1A)
+    val GlassInkDark = Color(0xFFE8E4DE)
+
     /** 降级描边同色系提亮幅度（向白混合比例） */
     private const val STROKE_LIGHTEN = 0.2f
 

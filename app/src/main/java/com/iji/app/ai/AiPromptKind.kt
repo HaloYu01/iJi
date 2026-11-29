@@ -35,7 +35,7 @@ enum class AiPromptKind(
         key = "bill_text",
         title = "账单识别（文本）",
         usage = "自然语言、短信、支付通知原文 → 一笔账单",
-        effect = "AI 记账页「文本识别用 AI」打开、且已配置 Key 时优先生效；AI 失效时降级本地规则",
+        effect = "AI 配置页「文本识别用 AI」打开、且已配置 Key 时优先生效；AI 失效时降级本地规则",
         // 与早先硬编码版本逐字一致：老用户升级后解析行为不变
         defaultText = """
             你是一个记账助手。把用户输入的自然语言解析成一笔账单。

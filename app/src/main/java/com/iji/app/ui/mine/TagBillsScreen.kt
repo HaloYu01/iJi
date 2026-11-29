@@ -16,9 +16,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -28,7 +26,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.iji.app.MainViewModel
 import com.iji.app.data.model.Transaction
 import com.iji.app.data.model.TransactionType
-import com.iji.app.ui.components.BillDetailDialog
 import com.iji.app.ui.components.TransactionRow
 import com.iji.app.ui.components.formatMoney
 import com.iji.app.ui.components.ijiTopBarContentPadding
@@ -55,11 +52,11 @@ import top.yukonga.miuix.kmp.basic.CardDefaults
 fun TagBillsScreen(
     tag: String,
     onBack: () -> Unit,
+    onNavigateBillDetail: (Long) -> Unit = {},
     app: MainViewModel = sharedMainViewModel(),
 ) {
     val rows by remember(tag) { app.transactionsByTag(tag) }
         .collectAsStateWithLifecycle(initialValue = emptyList())
-    var detailTx by remember { mutableStateOf<Transaction?>(null) }
 
     val expenseCents = rows.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amountCents }
     val incomeCents = rows.filter { it.type == TransactionType.INCOME }.sumOf { it.amountCents }
@@ -111,7 +108,7 @@ fun TagBillsScreen(
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { detailTx = tx },
+                            .clickable { onNavigateBillDetail(tx.id) },
                         cornerRadius = Radius.lg,
                         colors = CardDefaults.defaultColors(MaterialTheme.colorScheme.surface),
                     ) {
@@ -121,9 +118,6 @@ fun TagBillsScreen(
             }
         }
     }
-
-    // 只读详情：不传 onEdit，弹窗只给「关闭」，编辑回首页/列表进行
-    BillDetailDialog(tx = detailTx, onDismiss = { detailTx = null })
 }
 
 /** 汇总：笔数 + 支出 / 收入合计；跨账本口径，转账不计入收支合计 */

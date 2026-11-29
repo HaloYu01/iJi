@@ -47,7 +47,6 @@ import com.iji.app.ui.components.IjiTextAction
 import com.iji.app.ui.components.LocalOverlayBackStack
 import com.iji.app.ui.components.formatMoney
 import com.iji.app.ui.theme.AppleRed
-import com.iji.app.ui.theme.DividerGray
 import com.iji.app.ui.theme.IjiIconSize
 import com.iji.app.ui.theme.MiuixPrimary
 import com.iji.app.ui.theme.Radius
@@ -117,7 +116,7 @@ fun BillMultiSelectBar(
             .widthIn(max = 560.dp),
         shape = RoundedCornerShape(Radius.sheet),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(0.5.dp, DividerGray.copy(alpha = 0.5f)),
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline),
         shadowElevation = 6.dp,
     ) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {

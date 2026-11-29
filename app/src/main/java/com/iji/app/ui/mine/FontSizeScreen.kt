@@ -85,13 +85,13 @@ fun FontSizeScreen(
                     Text("预览", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
                     Spacer(Modifier.height(16.dp))
                     Text(
-                        "本月收入 ¥15,200.00",
+                        "本月收入 15,200.00",
                         fontSize = fontSize.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "餐饮 -¥28.50",
+                        "餐饮 -28.50",
                         fontSize = (fontSize - 2).sp,
                         color = AppleRed,
                     )

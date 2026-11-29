@@ -1,6 +1,6 @@
 package com.iji.app.ui.mine
 
-import androidx.compose.foundation.background
+import android.app.NotificationManager
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -21,7 +20,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -31,16 +29,22 @@ import com.iji.app.accessibility.AutoBookkeepingPrefs
 import com.iji.app.accessibility.PaymentAccessibilityStatus
 import com.iji.app.accessibility.PaymentNotificationFilter
 import com.iji.app.accessibility.PaymentNotificationParser
+import com.google.android.accessibility.selecttospeak.SelectToSpeakService
 import com.iji.app.data.repository.SettingsRepository
 import com.iji.app.ui.components.IjiFormCard
 import com.iji.app.ui.components.IjiFormDivider
 import com.iji.app.ui.components.IjiFormSectionTitle
+import com.iji.app.ui.components.IjiSettingSwitch
+import com.iji.app.ui.components.IjiSettingValue
+import com.iji.app.ui.components.IjiSettingsDivider
+import com.iji.app.ui.components.IjiSettingsDropdownRow
+import com.iji.app.ui.components.IjiSettingsRow
 import com.iji.app.ui.components.IjiTextAction
 import com.iji.app.ui.components.LocalSnackbarController
 import com.iji.app.ui.components.ijiTopBarContentPadding
 import com.iji.app.ui.theme.LocalDimens
-import com.iji.app.ui.theme.Radius
 import com.iji.app.ui.theme.TextSecondary
+import com.iji.app.ui.util.sharedMainViewModel
 import top.yukonga.miuix.kmp.basic.TextField
 
 /**
@@ -57,6 +61,10 @@ fun NotificationRulesScreen(onBack: () -> Unit) {
 
     var a11yEnabled by remember { mutableStateOf(PaymentAccessibilityStatus.isEnabled(context)) }
     var masterEnabled by remember { mutableStateOf(AutoBookkeepingPrefs.masterEnabled(context)) }
+    var notifyEnabled by remember { mutableStateOf(AutoBookkeepingPrefs.notifyEnabled(context)) }
+    val mainVm = sharedMainViewModel()
+    var ledger by remember { mutableStateOf(AutoBookkeepingPrefs.notifyLedger(context)) }
+    val ledgerOptions = listOf("") + mainVm.ledgers.toList()
     var whitelist by remember {
         mutableStateOf(
             SettingsRepository.getString(
@@ -85,7 +93,7 @@ fun NotificationRulesScreen(onBack: () -> Unit) {
 
     val sources = remember { PaymentNotificationParser.supportedSources.values.toList() }
 
-    MineSubPage(title = "通知识别规则", onBack = onBack) {
+    MineSubPage(title = "通知记账", onBack = onBack) {
         Column(
             modifier = Modifier
                 .weight(1f)
@@ -95,34 +103,48 @@ fun NotificationRulesScreen(onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             IjiFormCard {
-                Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("支付通知自动记账", style = MaterialTheme.typography.bodyMedium)
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            buildString {
-                                append(
-                                    if (a11yEnabled) {
-                                        "已开启：只读支付类通知的文字，本机解析后提示你确认。"
-                                    } else {
-                                        "未开启：需要在系统「无障碍」里授权，应用才能读到通知文字。"
-                                    },
-                                )
-                                if (!masterEnabled) append(" 应用内总闸已关闭，暂不会提示记账。")
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary,
-                        )
+                IjiSettingsRow(
+                    title = "通知记账",
+                    subtitle = "读支付通知，点「记一笔」确认后才入账",
+                ) {
+                    IjiSettingSwitch(notifyEnabled) { on ->
+                        notifyEnabled = on
+                        AutoBookkeepingPrefs.setNotifyEnabled(context, on)
+                        // 关掉后把还挂在通知栏的待确认提示撤掉，避免点了又进面板
+                        if (!on) {
+                            context.getSystemService(NotificationManager::class.java)
+                                ?.cancel(SelectToSpeakService.NOTIFICATION_ID)
+                        }
                     }
-                    IjiTextAction(
-                        text = if (a11yEnabled) "去设置" else "去开启",
-                        compact = true,
-                        onClick = {
-                            if (!PaymentAccessibilityStatus.openSettings(context)) {
-                                snackbar.show("无法打开系统无障碍设置")
-                            }
-                        },
-                    )
+                }
+                IjiSettingsDivider()
+                IjiSettingsDropdownRow(
+                    title = "落账账本",
+                    subtitle = "通知账单预填到这本账，留空跟随当前账本",
+                    options = ledgerOptions,
+                    selected = ledger,
+                    onSelect = {
+                        ledger = it
+                        AutoBookkeepingPrefs.setNotifyLedger(context, it)
+                    },
+                    label = { if (it.isBlank()) "跟随当前账本" else it },
+                )
+                IjiSettingsDivider()
+                IjiSettingsRow(
+                    title = "无障碍服务",
+                    subtitle = (if (a11yEnabled) {
+                        "已开启：只读支付类通知的文字，本机解析后提示你确认。"
+                    } else {
+                        "未开启：需要在系统「无障碍」里授权，应用才能读到通知文字。"
+                    }) + if (!masterEnabled) " 应用内总闸已关闭，暂不会提示记账。" else "",
+                    // 整行可点：动作不再是独立小按钮，尾部只留「文案 + ›」
+                    onClick = {
+                        if (!PaymentAccessibilityStatus.openSettings(context)) {
+                            snackbar.show("无法打开系统无障碍设置")
+                        }
+                    },
+                ) {
+                    IjiSettingValue(if (a11yEnabled) "去设置" else "去开启")
                 }
             }
 
@@ -136,51 +158,61 @@ fun NotificationRulesScreen(onBack: () -> Unit) {
                             color = TextSecondary,
                         )
                         Spacer(Modifier.height(12.dp))
-                        Text("白名单（逗号 / 换行分隔）", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                        // 字段名用正文色/字号，和灰色说明文案拉开层级
+                        Text("白名单（逗号 / 换行分隔）", style = MaterialTheme.typography.bodyMedium)
                         Spacer(Modifier.height(6.dp))
-                        BoxBackground {
-                            TextField(
-                                whitelist,
-                                {
-                                    whitelist = it
-                                    persist(it, blacklist)
-                                },
-                                Modifier.fillMaxWidth().height(120.dp),
-                            )
-                        }
+                        TextField(
+                            value = whitelist,
+                            onValueChange = {
+                                whitelist = it
+                                persist(it, blacklist)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            // 不再套自绘灰框：Miuix 自带背景与焦点描边，外套一层圆角会把蓝框裁掉
+                            minLines = 5,
+                            maxLines = 10,
+                        )
                         Spacer(Modifier.height(12.dp))
-                        Text("黑名单（命中即忽略，优先级更高）", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                        Text("黑名单（命中即忽略，优先级更高）", style = MaterialTheme.typography.bodyMedium)
                         Spacer(Modifier.height(6.dp))
-                        BoxBackground {
-                            TextField(
-                                blacklist,
-                                {
-                                    blacklist = it
-                                    persist(whitelist, it)
-                                },
-                                Modifier.fillMaxWidth().height(72.dp),
-                            )
-                        }
+                        TextField(
+                            value = blacklist,
+                            onValueChange = {
+                                blacklist = it
+                                persist(whitelist, it)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            minLines = 3,
+                            maxLines = 6,
+                        )
+                    }
+                    // 状态与重置都是「这组关键词」的属性，放进同一张卡；挂在卡外会被当成别的区块
+                    IjiFormDivider()
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "即时生效 · 白名单 ${PaymentNotificationFilter.wordCount(whitelist)} 词，" +
+                                "黑名单 ${PaymentNotificationFilter.wordCount(blacklist)} 词",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IjiTextAction(
+                            text = "恢复默认",
+                            compact = true,
+                            // 已经是默认词表时不必再给一个无效果的动作
+                            enabled = whitelist.trim() != PaymentNotificationFilter.DEFAULT_WHITELIST ||
+                                blacklist.isNotBlank(),
+                            onClick = {
+                                whitelist = PaymentNotificationFilter.DEFAULT_WHITELIST
+                                blacklist = ""
+                                persist(PaymentNotificationFilter.DEFAULT_WHITELIST, "")
+                            },
+                        )
                     }
                 }
-            }
-
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "即时生效 · 白名单 ${PaymentNotificationFilter.wordCount(whitelist)} 词，" +
-                        "黑名单 ${PaymentNotificationFilter.wordCount(blacklist)} 词",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary,
-                    modifier = Modifier.weight(1f),
-                )
-                IjiTextAction(
-                    text = "恢复默认",
-                    onClick = {
-                        whitelist = PaymentNotificationFilter.DEFAULT_WHITELIST
-                        blacklist = ""
-                        persist(whitelist, blacklist)
-                    },
-                )
             }
 
             Column {
@@ -219,12 +251,4 @@ fun NotificationRulesScreen(onBack: () -> Unit) {
     }
 }
 
-@Composable
-private fun BoxBackground(content: @Composable () -> Unit) {
-    androidx.compose.foundation.layout.Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(Radius.sheet))
-            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f)),
-    ) { content() }
-}
+

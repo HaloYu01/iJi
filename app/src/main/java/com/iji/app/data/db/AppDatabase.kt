@@ -18,7 +18,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         BudgetAlertEntity::class,
         ImportHistoryEntity::class,
     ],
-    version = 24,
+    version = 26,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -289,7 +289,7 @@ val MIGRATION_16_17 = object : Migration(16, 17) {
  * `sortOrder = Int.MAX_VALUE`，导致用户新建的账本之间只能按名称排——
  * 滚轮 / 下拉里看到的顺序与用户的创建先后无关，看起来是乱的。
  * 存量行用 rowid 回填：SQLite 行的 rowid 随插入递增，且改名不改变它，
- * 因此回填结果就是用户当初的创建顺序（默认账本 → 旅行 → 工作 → …）。
+ * 因此回填结果就是用户当初的创建顺序（默认账本 → 用户后续新建的账本 → …）。
  */
 val MIGRATION_17_18 = object : Migration(17, 18) {
     override fun migrate(db: SupportSQLiteDatabase) {
@@ -379,6 +379,58 @@ val MIGRATION_23_24 = object : Migration(23, 24) {
 }
 
 /**
+ * 24 → 25：账单新增「记录方式」与「关联账单」。
+ *
+ * 老数据无法反推来源，统一按手动记账；关联列表为空（本来就没有这层信息）。
+ */
+val MIGRATION_24_25 = object : Migration(24, 25) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE transactions ADD COLUMN recordSource TEXT NOT NULL DEFAULT 'MANUAL'")
+        db.execSQL("ALTER TABLE transactions ADD COLUMN relatedIds TEXT NOT NULL DEFAULT ''")
+    }
+}
+
+/**
+ * 25 → 26：退款不再是一笔负数支出，改为**挂在原账单上的已退金额**（净额口径）。
+ *
+ * 1. 加 `refundedCents` 列；
+ * 2. 旧退款单（原单仍存在）的金额累加进原单后删除；
+ * 3. 原单已删的孤儿退款单保留——负数支出的冲减与余额退回继续成立，不丢数据。
+ *
+ * 用 TEMP 表先固化归集集合，避免同表 UPDATE/DELETE 期间子查询读到中间状态。
+ */
+val MIGRATION_25_26 = object : Migration(25, 26) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE transactions ADD COLUMN refundedCents INTEGER NOT NULL DEFAULT 0")
+        db.execSQL(
+            """
+            CREATE TEMP TABLE refund_fold AS
+            SELECT refundOfId AS srcId, SUM(-amountCents) AS refunded
+            FROM transactions
+            WHERE refundOfId <> 0 AND type = 'EXPENSE' AND amountCents < 0
+              AND refundOfId IN (SELECT id FROM transactions)
+            GROUP BY refundOfId
+            """.trimIndent(),
+        )
+        db.execSQL(
+            """
+            UPDATE transactions SET refundedCents =
+                (SELECT refunded FROM refund_fold f WHERE f.srcId = transactions.id)
+            WHERE id IN (SELECT srcId FROM refund_fold)
+            """.trimIndent(),
+        )
+        db.execSQL(
+            """
+            DELETE FROM transactions
+            WHERE refundOfId <> 0 AND type = 'EXPENSE' AND amountCents < 0
+              AND refundOfId IN (SELECT srcId FROM refund_fold)
+            """.trimIndent(),
+        )
+        db.execSQL("DROP TABLE IF EXISTS refund_fold")
+    }
+}
+
+/**
  * 21 → 22：收入侧「其他」的 categoryId 由 `other` 改为 `other-income`。
  *
  * 旧版支出与收入共用 `other`，索引按 id 去重时收入那条被丢弃，
@@ -406,7 +458,7 @@ object DbProvider {
                         AppDatabase::class.java,
                         "iji.db",
                     )
-                        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24)
+                        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26)
                         // 降级（如旧版 APK 覆盖新版）时破坏性重建，避免抛 IllegalStateException 直接崩溃；
                         // 正常升级仍依赖上面的显式迁移，不会触发。
                         // dropAllTables = true：连非 Room 管理的表也一并删干净（官方推荐值），

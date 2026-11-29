@@ -25,6 +25,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.iji.app.MainViewModel
 import com.iji.app.data.repository.TagStore
 import com.iji.app.ui.components.IjiDialog
+import com.iji.app.ui.components.IjiInlineIconAction
 import com.iji.app.ui.components.IjiSettingsDivider
 import com.iji.app.ui.components.IjiTextAction
 import com.iji.app.ui.components.LocalSnackbarController
@@ -42,6 +43,8 @@ import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.extended.Close
 
 /** 标签管理页当前打开的操作（同一时刻只开一个） */
 private sealed interface TagDialog {
@@ -291,12 +294,7 @@ private fun TagRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 IjiTextAction(text = "编辑", compact = true, onClick = onRename)
-                IjiTextAction(
-                    text = "删除",
-                    compact = true,
-                    color = AppleRed,
-                    onClick = onDelete,
-                )
+                IjiInlineIconAction(MiuixIcons.Close, "删除", onClick = onDelete)
             }
         }
     }

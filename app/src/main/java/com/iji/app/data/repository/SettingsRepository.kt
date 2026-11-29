@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.iji.app.data.model.WeekStart
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -84,9 +85,6 @@ object SettingsRepository {
     const val ONBOARDING_FRESH = 0
     const val ONBOARDING_PENDING = 1
     const val ONBOARDING_DONE = 2
-
-    /** 权限检验页「首次说明卡」是否已看过；可随时从页内「查看说明」重新展开 */
-    const val KEY_PERMISSION_GUIDE_SHOWN = "permission_guide_shown"
 
     private val ioScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
@@ -192,4 +190,9 @@ object SettingsRepository {
         cache[key] = value
         ioScope.launch { context.dataStore.edit { it[floatPreferencesKey(key)] = value } }
     }
+
+    // ── 周开始日：读侧统一走这里，非法/历史脏值回落周一；写侧在偏好页与开局引导 ──
+    fun getWeekStartDay(context: Context): Int =
+        getInt(context, "week_start_day", WeekStart.MONDAY)
+            .let { if (WeekStart.isSupported(it)) it else WeekStart.MONDAY }
 }

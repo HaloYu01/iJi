@@ -41,8 +41,8 @@ import top.yukonga.miuix.kmp.basic.SmallTitle
 /**
  * AI 记账：AI 的**配置与开关**收口页。
  *
- * 记账输入区（文本 / 拍照 / 相册 / 语音 → 解析 → 确认卡）已迁入「自动记账」页——
- * 那边是「采集 + 记账」的动作现场，本页只管 AI 怎么参与：模型服务、识别开关、提示词。
+ * 记账输入区（文本 / 拍照 / 相册 / 语音 → 解析 → 确认卡）已迁入「智能识别」页（SmartCaptureScreen，
+ * 组件见 SmartCaptureComponents.kt）——那边是「采集 + 记账」的动作现场，本页只管 AI 怎么参与：模型服务、识别开关、提示词。
  *
  * 三段：
  * 1. **AI 状态卡**：总开关 + 内嵌的模型服务配置（折叠，需要时才展开）；
@@ -99,7 +99,7 @@ fun AiBookkeepingScreen(
         else -> "文本用本地规则"
     }
 
-    MineSubPage(title = "AI 记账", onBack = onBack) {
+    MineSubPage(title = "AI 配置", onBack = onBack) {
         Column(
             modifier = Modifier
                 .weight(1f)

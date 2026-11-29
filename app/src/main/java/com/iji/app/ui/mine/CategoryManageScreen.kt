@@ -64,9 +64,11 @@ import com.iji.app.MainViewModel
 import com.iji.app.data.model.Category
 import com.iji.app.data.model.TransactionType
 import com.iji.app.data.repository.CategoryCatalog
+import com.iji.app.data.repository.CategoryStore
 import com.iji.app.ui.components.CategoryIconImage
 import com.iji.app.ui.components.IjiDialog
 import com.iji.app.ui.components.IjiDialogActionButton
+import com.iji.app.ui.components.IjiSegmentedArrival
 import com.iji.app.ui.components.IjiSegmentedRow
 import com.iji.app.ui.components.LocalSnackbarController
 import com.iji.app.ui.components.ijiTopBarContentPadding
@@ -142,6 +144,11 @@ fun CategoryManageScreen(
     var deleteUsage by remember { mutableStateOf<CategoryUsage?>(null) }
     var deleting by remember { mutableStateOf(false) }
     var showRestoreConfirm by remember { mutableStateOf(false) }
+
+    // 一键柔化配色：入口常驻；执行过一次后（存在快照）才出现「还原」入口
+    var showSoftenConfirm by remember { mutableStateOf(false) }
+    var showSoftenRestoreConfirm by remember { mutableStateOf(false) }
+    var hasSoftenBackup by remember { mutableStateOf(CategoryStore.hasPreSoftenBackup(context)) }
 
     // 排序模式：null = 未进入；进入后 sortParentId 为 null 表示排一级分类，否则排该父下的二级
     var sortMode by remember { mutableStateOf(false) }
@@ -316,6 +323,13 @@ fun CategoryManageScreen(
             label = { if (it == 0) "支出" else "收入" },
         )
 
+        // 支出 / 收入两组分类随分段切换做「到达动画」：数据由 selectedTab 派生，
+        // 切段瞬间旧数据已不在，旧内容即逝、新内容按方向滑入淡入
+        IjiSegmentedArrival(
+            options = listOf(0, 1),
+            selected = selectedTab,
+            modifier = Modifier.fillMaxSize(),
+        ) {
         if (parents.isEmpty()) {
             Column(
                 modifier = Modifier
@@ -386,6 +400,7 @@ fun CategoryManageScreen(
                 }
             }
         }
+        }
     }
 
     // ── 右上角「更多」菜单 overlay（NexioSchedule LiquidGlassDropdownMenu）──
@@ -422,6 +437,22 @@ fun CategoryManageScreen(
                         showRestoreConfirm = true
                     },
                 )
+                LiquidGlassDropdownMenuItem(
+                    text = "柔化分类配色",
+                    onClick = {
+                        menuOpen = false
+                        showSoftenConfirm = true
+                    },
+                )
+                if (hasSoftenBackup) {
+                    LiquidGlassDropdownMenuItem(
+                        text = "还原柔化前配色",
+                        onClick = {
+                            menuOpen = false
+                            showSoftenRestoreConfirm = true
+                        },
+                    )
+                }
             }
         }
     }
@@ -478,6 +509,49 @@ fun CategoryManageScreen(
                 expandedParentId = null
                 refresh++
                 if (!ok) snackbar.show("恢复失败，请重试")
+            },
+        )
+    }
+
+    // ── 一键柔化配色确认 ──
+    if (showSoftenConfirm) {
+        IjiDialog(
+            show = true,
+            onDismissRequest = { showSoftenConfirm = false },
+            title = "柔化分类配色",
+            summary = "把全部分类的图标颜色统一换成低饱和柔色（含你自定义过的颜色），界面整体更安静。执行前自动备份当前配色，之后可从「更多」菜单还原。",
+            confirmText = "柔化",
+            onConfirm = {
+                val changed = CategoryStore.softenAllColors(context)
+                showSoftenConfirm = false
+                if (changed >= 0) {
+                    hasSoftenBackup = true
+                    refresh++
+                    snackbar.show(if (changed == 0) "配色已是柔色，无需调整" else "已柔化 $changed 个分类的配色")
+                } else {
+                    snackbar.show("柔化失败，请重试")
+                }
+            },
+        )
+    }
+
+    // ── 还原柔化前配色确认 ──
+    if (showSoftenRestoreConfirm) {
+        IjiDialog(
+            show = true,
+            onDismissRequest = { showSoftenRestoreConfirm = false },
+            title = "还原柔化前配色",
+            summary = "回到第一次柔化前的颜色（只还原颜色，你的改名/增删/排序不受影响）。",
+            confirmText = "还原",
+            onConfirm = {
+                val ok = CategoryStore.restorePreSoftenBackup(context)
+                showSoftenRestoreConfirm = false
+                if (ok) {
+                    hasSoftenBackup = false
+                    refresh++
+                } else {
+                    snackbar.show("还原失败，请重试")
+                }
             },
         )
     }

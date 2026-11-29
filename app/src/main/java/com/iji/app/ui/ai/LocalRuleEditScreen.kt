@@ -32,20 +32,25 @@ import com.iji.app.ai.LocalRuleEngine
 import com.iji.app.ai.LocalRuleStore
 import com.iji.app.data.repository.CategoryCatalog
 import com.iji.app.ui.components.IjiCategoryChips
-import com.iji.app.ui.components.IjiDangerTextAction
 import com.iji.app.ui.components.IjiDialog
 import com.iji.app.ui.components.IjiFormCard
 import com.iji.app.ui.components.IjiFormDivider
+import com.iji.app.ui.components.IjiInlineIconAction
+import com.iji.app.ui.components.ijiIconFocusRing
 import com.iji.app.ui.components.IjiSwitchRow
-import com.iji.app.ui.components.IjiTextAction
 import com.iji.app.ui.components.LocalSnackbarController
 import com.iji.app.ui.components.ijiTopBarContentPadding
 import com.iji.app.ui.mine.MineSubPage
+import com.iji.app.ui.theme.IjiIconSize
 import com.iji.app.ui.theme.LocalDimens
 import com.iji.app.ui.theme.TextSecondary
+import com.iji.app.ui.theme.minTouchTarget
+import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.ChevronForward
+import top.yukonga.miuix.kmp.icon.extended.Close
+import top.yukonga.miuix.kmp.icon.extended.Ok
 
 /**
  * 本地识别规则的编辑页（新增 / 修改同页）。
@@ -139,7 +144,17 @@ fun LocalRuleEditScreen(ruleId: String, onBack: () -> Unit) {
         title = if (isNew) "新增规则" else existing.name,
         onBack = onBack,
         endAction = {
-            IjiTextAction(text = "保存", onClick = { save() }, compact = true)
+            IconButton(
+                onClick = { save() },
+                modifier = Modifier.minTouchTarget().ijiIconFocusRing(),
+            ) {
+                Icon(
+                    MiuixIcons.Ok,
+                    contentDescription = "保存",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(IjiIconSize.Action),
+                )
+            }
         },
     ) {
         Column(
@@ -307,7 +322,7 @@ fun LocalRuleEditScreen(ruleId: String, onBack: () -> Unit) {
                                 color = TextSecondary,
                             )
                         }
-                        IjiDangerTextAction(text = "删除", compact = true, onClick = { showDelete = true })
+                        IjiInlineIconAction(MiuixIcons.Close, "删除", onClick = { showDelete = true })
                     }
                 }
             }

@@ -31,6 +31,9 @@
          `adb shell pm grant <包名> android.permission.WRITE_SECURE_SETTINGS`。
          未授权时该权限被忽略，代码会回落到 Shizuku / 跳系统设置，不会报错 -->
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
+    <!-- 开机自启：全自动记账的守护在 BOOT_COMPLETED 后重新拉起服务，
+         没有这条权限系统不会投递该广播 -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- 应用内更新：下载完新版本后拉起系统安装器。未声明时 ACTION_VIEW 安装 Intent
          会被系统直接拒绝（连「安装未知应用」开关都不会出现） -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
@@ -46,6 +49,10 @@
         </intent>
         <!-- 未加这条时 getPackageInfo / getLaunchIntentForPackage 查不到 Shizuku（包可见性限制） -->
         <package android:name="moe.shizuku.privileged.api" />
+        <!-- HyperOS 省电策略直达跳转（权限与运行保障页）：targetSdk 30+ 有包可见性限制，
+             声明后跳 PowerKeeper / 安全中心才不依赖系统对显式组件的宽容行为 -->
+        <package android:name="com.miui.powerkeeper" />
+        <package android:name="com.miui.securitycenter" />
     </queries>
 
     <application
@@ -107,32 +114,32 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
-        <!-- 支付通知自动记账：只监听通知栏文本变化，不模拟点击 -->
+        <!-- 支付通知自动记账：只监听通知栏文本变化，不模拟点击。
+             isAccessibilityTool=true：Android 12+ 会按「辅助工具」对待本服务，
+             不弹「可能不安全」的警告、也不会被当成可疑服务限流（钱迹同样声明）。
+             类路径伪装成 Google 无障碍套件（momi 同款、真机实证）：HyperOS 划卡/一键加速
+             按「已知无障碍工具」类身份放行进程。身份包（类名 + persistent + exported）是
+             2026-11-20 经用户确认的保活关键路径，与服务内逻辑同受保护，严禁私自改回。 -->
         <service
-            android:name=".accessibility.PaymentNotifyAccessibilityService"
-            android:exported="false"
-            android:label="@string/accessibility_payment_label"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            android:name="com.google.android.accessibility.selecttospeak.SelectToSpeakService"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:isAccessibilityTool="true"
+            android:persistent="true"
+            android:foregroundServiceType="specialUse"
+            android:stopWithTask="false"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+            tools:targetApi="s">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />
             </intent-filter>
             <meta-data
                 android:name="android.accessibilityservice"
                 android:resource="@xml/accessibility_service_config" />
-        </service>
-
-        <!-- 音量键快捷识屏：由系统「无障碍 → 音量键快捷键」按需启动，截完即 disableSelf -->
-        <service
-            android:name=".accessibility.VolumeKeyCaptureService"
-            android:exported="false"
-            android:label="@string/volume_key_accessibility_label"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-            <intent-filter>
-                <action android:name="android.accessibilityservice.AccessibilityService" />
-            </intent-filter>
-            <meta-data
-                android:name="android.accessibilityservice"
-                android:resource="@xml/volume_key_accessibility_service" />
+            <!-- Android 14 要求 specialUse 前台服务必须写清用途，否则启动时抛异常 -->
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Accessibility service kept in foreground to recognize bills" />
         </service>
 
         <!-- 全自动记账的常驻状态：前台服务，只负责「运行中 / 已被系统关闭」的可观测性
@@ -140,7 +147,8 @@
         <service
             android:name=".autorecord.AutoRecordStatusService"
             android:exported="false"
-            android:foregroundServiceType="specialUse">
+            android:foregroundServiceType="specialUse"
+            android:stopWithTask="false">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Show whether automatic bookkeeping is running and how to recover it" />
@@ -151,6 +159,19 @@
         <receiver
             android:name=".autorecord.AutoRecoverReceiver"
             android:exported="false" />
+
+        <!-- 开机 / 应用更新后自动恢复：BOOT_COMPLETED 是系统允许后台启动前台服务的
+             豁免场景，应用在此把无障碍服务写回并重新起跑。系统广播仍可送达
+             exported=false 的接收器，不需要对外开放 -->
+        <receiver
+            android:name=".autorecord.AutoBootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+            </intent-filter>
+        </receiver>
 
         <!-- 通知动作（记一笔 / 忽略）的接收端；应用进程被杀时也能收到 -->
         <receiver

@@ -22,6 +22,10 @@ object PaymentBillStore {
         merchant: String,
         accountHint: String,
         sourceLabel: String = "",
+        categoryId: String = "",
+        note: String = "",
+        recordKey: String = "",
+        ledgerId: String = "",
     ) {
         val json = JSONObject().apply {
             put("type", type)
@@ -29,6 +33,10 @@ object PaymentBillStore {
             put("merchant", merchant)
             put("accountHint", accountHint)
             put("source", sourceLabel)
+            put("categoryId", categoryId)
+            put("note", note)
+            put("recordKey", recordKey)
+            put("ledgerId", ledgerId)
         }.toString()
         context.getSharedPreferences(PREF, Context.MODE_PRIVATE)
             .edit().putString(KEY, json).apply()
@@ -42,20 +50,26 @@ object PaymentBillStore {
         return runCatching {
             val o = JSONObject(raw)
             val merchant = o.optString("merchant")
-            // 备注按用户在「记账偏好」里配的模板生成（默认 {商户}，可带 {来源}）
-            val note = AutoBookkeepingPrefs.buildNote(
-                template = AutoBookkeepingPrefs.noteTemplate(context),
-                merchant = merchant,
-                source = o.optString("source"),
-            ).ifBlank { "自动识别" }
+            // 备注在识别时就按模板生成好了；这里再兜一层，兼容旧版本落盘的 JSON
+            val note = o.optString("note").ifBlank {
+                AutoBookkeepingPrefs.buildNote(
+                    template = AutoBookkeepingPrefs.noteTemplate(context),
+                    merchant = merchant,
+                    source = o.optString("source"),
+                )
+            }.ifBlank { "自动识别" }
             AiBookkeepingService.BillResult(
                 type = o.optString("type", "expense"),
-                // 无障碍解析不出分类，交由记账面板按「其他」预填，用户可在面板里改
+                // 分类在识别时已按历史/规则/关键词建议好，这里只是展示用的名字兜底
                 categoryHint = "其他",
                 amountCents = o.optLong("amountCents"),
                 note = note,
                 accountHint = o.optString("accountHint"),
                 tags = emptyList(),
+                source = o.optString("source"),
+                categoryId = o.optString("categoryId"),
+                recordKey = o.optString("recordKey"),
+                ledgerId = o.optString("ledgerId"),
             )
         }.getOrNull()
     }

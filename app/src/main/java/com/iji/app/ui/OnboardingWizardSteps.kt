@@ -60,7 +60,6 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.iji.app.ai.AiConfig
 import com.iji.app.data.model.Currency
-import com.iji.app.ui.components.IjiPrimaryButtonBlue
 import com.iji.app.ui.mine.CheckItem
 import com.iji.app.ui.mine.CheckStatus
 import com.iji.app.ui.theme.MiuixPrimary
@@ -69,17 +68,14 @@ import top.yukonga.miuix.kmp.basic.Slider
 import top.yukonga.miuix.kmp.basic.SliderDefaults
 
 /**
- * 开局引导页的专属配色：**只有蓝、黑、白**（白是背景）。
- *
- * 不读 MaterialTheme.colorScheme —— 引导页固定浅色，深色模式 / 跟随系统下也必须是
- * 纯白底黑字。蓝统一用全局主按钮蓝 [IjiPrimaryButtonBlue]（视觉稿 #5293FC），
- * 次级文字与中性填充用「黑」的低透明度表达，所有淡态不引入灰阶 token 或绿 / 橙语义色。
+ * 开局引导页专属配色：只有蓝、黑、白。不读 MaterialTheme.colorScheme——
+ * 引导页固定浅色（纯白底黑字），蓝统一主题主色，淡态全靠透明度，不引入灰阶或语义色。
  */
 internal object OnboardingPalette {
-    val Blue: Color = IjiPrimaryButtonBlue
+    val Blue: Color = MiuixPrimary
 
-    /** 头像环等渐变的深端：退回主题蓝，让亮蓝不显得浮 */
-    val BlueDeep: Color = MiuixPrimary
+    /** 头像环渐变的深端：同色系暗档（= M3 onPrimaryContainer） */
+    val BlueDeep: Color = Color(0xFF0A4B9E)
 
     val Black: Color = Color.Black
     val White: Color = Color.White
@@ -652,7 +648,7 @@ internal fun StepPersonalize(
                 modifier = Modifier.fillMaxWidth(),
             )
             Text(
-                "预览 ¥ 128.00 · 午餐",
+                "预览 128.00 · 午餐",
                 color = OnboardingPalette.Black,
                 fontSize = draft.fontSizeSp.sp,
                 modifier = Modifier.padding(top = 4.dp),
@@ -771,7 +767,7 @@ internal fun StepAccounting(
             StepDivider()
             FieldLabel("周开始日")
             ChoiceGrid(
-                options = listOf("1" to "周一", "7" to "周日"),
+                options = listOf("1" to "周一", "6" to "周六", "7" to "周日"),
                 selected = draft.weekStartDay.toString(),
                 onSelect = { update { d -> d.copy(weekStartDay = it.toInt()) } },
             )

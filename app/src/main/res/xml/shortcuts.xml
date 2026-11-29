@@ -1,12 +1,36 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- ${applicationId} 在 res/xml 不替换，targetPackage 只能写死；debug 变体有同构副本，两处要同步。
+     不写 shortcutLongLabel：桌面会优先显示它，菜单里就变成长句。 -->
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- 长按桌面图标：直接进自动记账首页（磁贴/音量键之外最省事的入口） -->
+    <shortcut
+        android:shortcutId="manual_bill"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_manual"
+        android:shortcutShortLabel="@string/shortcut_manual_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.haloyu.iji"
+            android:targetClass="com.iji.app.MainActivity">
+            <extra android:name="nav_route" android:value="quick_add" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="template_bill"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_template"
+        android:shortcutShortLabel="@string/shortcut_template_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.haloyu.iji"
+            android:targetClass="com.iji.app.MainActivity">
+            <extra android:name="nav_route" android:value="quick_add_template" />
+        </intent>
+    </shortcut>
     <shortcut
         android:shortcutId="auto_bookkeeping"
         android:enabled="true"
-        android:icon="@drawable/ic_tile_scan"
-        android:shortcutShortLabel="@string/shortcut_auto_short"
-        android:shortcutLongLabel="@string/shortcut_auto_long">
+        android:icon="@drawable/ic_shortcut_auto"
+        android:shortcutShortLabel="@string/shortcut_auto_short">
         <intent
             android:action="android.intent.action.VIEW"
             android:targetPackage="com.haloyu.iji"
@@ -17,9 +41,8 @@
     <shortcut
         android:shortcutId="smart_capture"
         android:enabled="true"
-        android:icon="@drawable/ic_tile_scan"
-        android:shortcutShortLabel="@string/shortcut_capture_short"
-        android:shortcutLongLabel="@string/shortcut_capture_long">
+        android:icon="@drawable/ic_shortcut_capture"
+        android:shortcutShortLabel="@string/shortcut_capture_short">
         <intent
             android:action="android.intent.action.VIEW"
             android:targetPackage="com.haloyu.iji"

@@ -9,27 +9,30 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /**
- * 金额格式：正数 ¥1,234.56，负数 -¥1,234.56（负号置于货币符号前）。
+ * 金额格式：正数 `1,234.56`，负数 `-1,234.56` —— 不带货币符号，币种只在账本管理页可见。
  *
- * 符号取自 [currency]，默认是**当前账本的展示币种**（见 [CurrencyDisplay]）——
- * 币种是账本级的，同一个账本内的所有金额必然同币种，所以这里不需要每个调用点透传。
- * 只有「明确知道不是当前账本」的场景（如导出另一本账）才显式传 [currency]。
+ * [currency] 已不参与输出，保留参数只为既有调用点免改；币种是账本级的，
+ * 同一账本内所有金额必然同币种，符号处处重复反而遮挡数字。
  */
 fun formatMoney(cents: Long, currency: Currency = CurrencyDisplay.current): String {
     val abs = kotlin.math.abs(cents / 100.0)
     val sign = if (cents < 0) "-" else ""
-    return sign + String.format(Locale.US, "${currency.symbol}%,.2f", abs)
+    return sign + String.format(Locale.US, "%,.2f", abs)
 }
 
 /**
- * 带正负号的金额：支出 `-¥12.00`，收入 `+¥12.00`，转账无符号。
+ * 带正负号的金额：支出 `-12.00`，收入 `+12.00`，转账无符号。
  *
  * 金额本身可能为负（退款 / 红字冲销），此时符号要反过来，不能再叠一层负号 ——
  * 这也是**唯一的**符号来源，别在别处再写一遍 `"-" + formatMoney(...)`：
- * 对负数会得到 `--¥12.00`。
+ * 对负数会得到 `--12.00`。
  */
-fun formatSignedMoney(type: TransactionType, cents: Long): String {
-    val abs = formatMoney(kotlin.math.abs(cents))
+fun formatSignedMoney(
+    type: TransactionType,
+    cents: Long,
+    currency: Currency = CurrencyDisplay.current,
+): String {
+    val abs = formatMoney(kotlin.math.abs(cents), currency)
     return when (type) {
         TransactionType.EXPENSE -> if (cents < 0) "+$abs" else "-$abs"
         TransactionType.INCOME -> if (cents < 0) "-$abs" else "+$abs"

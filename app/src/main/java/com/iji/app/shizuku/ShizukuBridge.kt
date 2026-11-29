@@ -38,7 +38,7 @@ enum class ShizukuState {
 /**
  * Shizuku 桥：查状态、要授权、以 shell 身份截一帧屏。
  *
- * 与「无障碍截屏」（[com.iji.app.accessibility.PaymentNotifyAccessibilityService]）的分工：
+ * 与「无障碍截屏」（[com.iji.app.accessibility.SelectToSpeakService]）的分工：
  * - 无障碍：系统直接给一帧，但要求用户去系统设置里开服务，且取图有频率节流；
  * - Shizuku：用户装一次 Shizuku 并授权即可，`screencap` 随时能截，
  *   代价是**必须装 Shizuku**、且同样只能截「当前可见的那一屏」。

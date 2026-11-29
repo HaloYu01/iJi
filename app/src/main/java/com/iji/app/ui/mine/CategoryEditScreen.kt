@@ -1,5 +1,8 @@
 package com.iji.app.ui.mine
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -33,6 +36,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,7 +54,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -63,6 +69,7 @@ import androidx.compose.ui.unit.sp
 import com.iji.app.data.model.Category
 import com.iji.app.data.model.TransactionType
 import com.iji.app.data.repository.CategoryCatalog
+import com.iji.app.data.repository.CategoryDefaults
 import com.iji.app.data.repository.CategoryIconStore
 import com.iji.app.data.repository.CategoryStore
 import com.iji.app.ui.components.CategoryIconImage
@@ -72,12 +79,14 @@ import com.iji.app.ui.components.IjiFormCard
 import com.iji.app.ui.components.IjiFormDivider
 import com.iji.app.ui.components.IjiFormSectionTitle
 import com.iji.app.ui.components.IjiFormTextField
+import com.iji.app.ui.components.IjiInlineIconAction
 import com.iji.app.ui.components.IjiPrimaryButton
-import com.iji.app.ui.components.IjiTextAction
 import com.iji.app.ui.components.LocalSnackbarController
 import com.iji.app.ui.components.currentCategoryIconName
 import com.iji.app.ui.components.ijiTopBarContentPadding
 import com.iji.app.ui.components.listCategoryIconNames
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.extended.Edit
 import com.iji.app.ui.theme.AppleRed
 import com.iji.app.ui.theme.IjiIconSize
 import com.iji.app.ui.theme.LocalDimens
@@ -98,9 +107,8 @@ private val ICON_CELL_MIN_WIDTH = 74.dp
 
 private const val DEFAULT_CATEGORY_COLOR = 0xFF9CA3AF
 
-private val CATEGORY_COLORS = listOf(
-    0xFF3B82F6L, 0xFFFF6B35L, 0xFF10B981L, 0xFF8B5CF6L, 0xFFEF4444L, 0xFF9CA3AFL,
-)
+// 快捷色板与出厂种子共用一份；色条另拼用户保存过的自定义色
+private val CATEGORY_COLORS = CategoryDefaults.pickerPalette
 
 private val HUE_COLORS = (0..6).map { Color(hsvColor(floatArrayOf(it * 60f, 1f, 1f))) }
 
@@ -160,7 +168,7 @@ fun CategoryEditScreen(
     var savedColors by remember { mutableStateOf(CategoryStore.savedColors(context)) }
     var hsv by remember { mutableStateOf(floatArrayOf(210f, 0.7f, 0.95f)) }
     val pickedColor = hsvColor(hsv)
-    val palette = remember(savedColors) { (CATEGORY_COLORS + savedColors).distinct() }
+    val palette = remember(savedColors, selectedColor) { (CATEGORY_COLORS + savedColors + selectedColor).distinct() }
 
     fun openColorPicker() {
         hsv = FloatArray(3).also { android.graphics.Color.colorToHSV(selectedColor.toInt(), it) }
@@ -445,7 +453,7 @@ private fun IconSection(
                         color = TextSecondary,
                     )
                 }
-                IjiTextAction(text = "更换", onClick = onOpenPicker, compact = true)
+                IjiInlineIconAction(MiuixIcons.Edit, "更换", onClick = onOpenPicker, iconSize = IjiIconSize.Action)
             }
         }
     }
@@ -467,21 +475,24 @@ private fun ColorSection(
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
                     .padding(16.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 colors.forEachIndexed { index, value ->
                     val active = value == selected
                     Box(
                         Modifier
+                            .minimumInteractiveComponentSize()
                             .size(32.dp)
                             .clip(shape)
+                            // 选中环：onSurface 外环 + surface 间隙 + 色芯，深色色块上也可见
+                            .background(if (active) MaterialTheme.colorScheme.onSurface else Color.Transparent)
+                            .padding(if (active) 2.dp else 0.dp)
+                            .clip(shape)
+                            .background(if (active) MaterialTheme.colorScheme.surface else Color.Transparent)
+                            .padding(if (active) 2.dp else 0.dp)
+                            .clip(shape)
                             .background(Color(value))
-                            .border(
-                                2.dp,
-                                if (active) MaterialTheme.colorScheme.onSurface else Color.Transparent,
-                                shape,
-                            )
                             .selectable(
                                 selected = active,
                                 role = Role.RadioButton,
@@ -492,6 +503,7 @@ private fun ColorSection(
                 }
                 Box(
                     Modifier
+                        .minimumInteractiveComponentSize()
                         .size(32.dp)
                         .clip(shape)
                         .clickable(onClick = onOpenPicker)
@@ -534,10 +546,21 @@ private fun ColorPickerContent(
                     .background(Color(color)),
             )
             Spacer(Modifier.width(10.dp))
+            val context = LocalContext.current
+            val haptics = LocalHapticFeedback.current
+            val hex = "#${color.toString(16).takeLast(6).uppercase()}"
             Text(
-                "#${color.toString(16).takeLast(6).uppercase()}",
+                hex,
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextSecondary,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(Radius.sm))
+                    .clickable {
+                        (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
+                            .setPrimaryClip(ClipData.newPlainText("color", hex))
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    }
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
             )
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -561,25 +584,29 @@ private fun ColorWheel(hsv: FloatArray, onHsvChange: (FloatArray) -> Unit) {
                 val radius = minOf(size.width, size.height) / 2f
                 val ring = 28.dp.toPx()
                 val half = (radius - ring - 8.dp.toPx()) / sqrt(2f)
-                fun update(pos: Offset) {
-                    val dx = pos.x - c.x
-                    val dy = pos.y - c.y
+                fun inRing(pos: Offset) =
+                    sqrt((pos.x - c.x).let { it * it } + (pos.y - c.y).let { it * it }) > radius - ring
+                fun updateHue(pos: Offset) {
                     val next = latestHsv.copyOf()
-                    if (sqrt(dx * dx + dy * dy) > radius - ring) {
-                        next[0] = (Math.toDegrees(atan2(dy, dx).toDouble()).toFloat() + 360f) % 360f
-                    } else {
-                        next[1] = ((pos.x - c.x) / (2f * half) + 0.5f).coerceIn(0f, 1f)
-                        next[2] = (0.5f - (pos.y - c.y) / (2f * half)).coerceIn(0f, 1f)
-                    }
+                    next[0] = (Math.toDegrees(atan2(pos.y - c.y, pos.x - c.x).toDouble()).toFloat() + 360f) % 360f
+                    onHsvChange(next)
+                }
+                fun updateSv(pos: Offset) {
+                    val next = latestHsv.copyOf()
+                    next[1] = ((pos.x - c.x) / (2f * half) + 0.5f).coerceIn(0f, 1f)
+                    next[2] = (0.5f - (pos.y - c.y) / (2f * half)).coerceIn(0f, 1f)
                     onHsvChange(next)
                 }
                 awaitEachGesture {
                     val down = awaitFirstDown()
-                    update(down.position)
+                    // 按下时锁定作用区：拖动中越过环/方坪边界不切换，
+                    // 否则调明度时手指稍出界就会跳变成调色相
+                    val hueDrag = inRing(down.position)
+                    if (hueDrag) updateHue(down.position) else updateSv(down.position)
                     while (true) {
                         val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
                         if (!change.pressed) break
-                        update(change.position)
+                        if (hueDrag) updateHue(change.position) else updateSv(change.position)
                     }
                 }
             },

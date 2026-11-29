@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -21,12 +20,12 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -99,71 +98,78 @@ internal fun AccountIconPickerSheet(
         onDismissRequest = onDismissRequest,
         title = null,
         defaultWindowInsetsPadding = false,
+        // 标题整行放进弹层自带的标题槽：title=null 时该槽是 18dp 死空白，填上内容即消除
+        startAction = {
+            IconSheetHeader(
+                resolvedCategoryLabel = resolvedCategoryLabel,
+                onClose = onDismissRequest,
+            )
+        },
     ) {
         val maxHeight = LocalConfiguration.current.screenHeightDp.dp * SHEET_HEIGHT_FRACTION
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = maxHeight)
+                // 高度恒定不随内容收缩：图标少的分类网格按序排行、底部留白，双栏不塌陷
+                .height(maxHeight)
                 // 抽屉不做系统 insets（defaultWindowInsetsPadding = false），自行避让手势条与键盘
                 .navigationBarsPadding()
                 .imePadding(),
         ) {
-            IconSheetHeader(
-                resolvedCategoryLabel = resolvedCategoryLabel,
-                onClose = onDismissRequest,
-            )
-
             IjiFormTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it.take(20) },
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                 placeholder = "搜索图标或简称，如「招行」",
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             )
 
-            // 弹层高度宝贵：分类用单行横滚，不换行铺开
-            IconTypeChipsRow(
-                selected = selectedType,
-                onSelect = { selectedType = it },
-            )
-
-            // 网格：不超高时按内容收缩，超高时滚动（fill = false 的 weight 才能做到两者兼得）
-            BoxWithConstraints(
+            // 左分类栏 + 右图标网格（电商侧栏式）：分类一屏竖排全可见，替代旧的单行横滚胶囊
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f, fill = false),
             ) {
-                // 列数按弹层宽度自适应；大字模式（fontScale 大）自动少一列，避免名称被截成省略号
-                val fontScale = LocalConfiguration.current.fontScale
-                val minCell = ICON_CELL_MIN_WIDTH * fontScale.coerceIn(1f, 1.35f)
-                val columns = ((maxWidth - 24.dp) / minCell).toInt()
-                    .coerceIn(ICON_GRID_MIN_COLUMNS, ICON_GRID_MAX_COLUMNS)
+                IconTypeRail(
+                    selected = selectedType,
+                    modifier = Modifier.width(68.dp),
+                    onSelect = { selectedType = it },
+                )
+                BoxWithConstraints(modifier = Modifier.weight(1f)) {
+                    // 列数按右栏宽度自适应；大字模式（fontScale 大）自动少一列，避免名称被截成省略号
+                    val fontScale = LocalConfiguration.current.fontScale
+                    val minCell = ICON_CELL_MIN_WIDTH * fontScale.coerceIn(1f, 1.35f)
+                    val columns = ((maxWidth - 12.dp) / minCell).toInt()
+                        .coerceIn(ICON_GRID_MIN_COLUMNS, ICON_GRID_MAX_COLUMNS)
 
-                LazyColumn(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                ) {
-                    iconGridRows(
-                        icons = filteredIcons,
-                        selected = selectedIconKey,
-                        columns = columns,
-                        onPick = onPick,
-                    )
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                    ) {
+                        iconGridRows(
+                            icons = filteredIcons,
+                            selected = selectedIconKey,
+                            columns = columns,
+                            onPick = onPick,
+                        )
+                    }
                 }
             }
         }
     }
 }
 
-/** 弹层头部：标题 + 自动归类说明 + 关闭按钮，单行排布 */
+/** 弹层头部：标题 + 自动归类说明 + 关闭按钮，单行排布（挂在弹层自带的标题槽） */
 @Composable
 private fun IconSheetHeader(
     resolvedCategoryLabel: String,
     onClose: () -> Unit,
 ) {
     Row(
-        modifier = Modifier.padding(start = 20.dp, top = 10.dp),
+        // fillMaxWidth 让说明文字吃掉中间弹性宽度，× 才能贴到行右缘
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -186,7 +192,7 @@ private fun IconSheetHeader(
             tint = TextSecondary,
             modifier = Modifier
                 // 点击区保持 48dp（项目触摸目标下限），只把图标画小；
-                // 右移压掉点击区的对称留白，字形贴弹窗右上角（记账面板顶栏同款手法）
+                // x 右移压掉点击区的对称留白，字形贴弹窗右上角（记账面板顶栏同款手法）
                 .size(48.dp)
                 .offset(x = 6.dp)
                 .clip(CircleShape)
@@ -197,44 +203,41 @@ private fun IconSheetHeader(
 }
 
 /**
- * 弹层专用的单行横滚分类胶囊。
+ * 左侧分类栏（电商左栏式）：分类项一屏竖排全可见，选中项主色高亮。
  *
- * 页面里的 [IjiCategoryChips] 用 FlowRow 换行铺开（保证全部可见），但弹层高度宝贵，
- * 8 个分类换行要占两行 —— 这里收紧为单行 [LazyRow]，靠横滚看全，节省一格网格的空间。
+ * 弹层高度宝贵，8 个分类换行铺开要占两行 —— 收进左栏后分类与网格同屏双栏，
+ * 选中项不再像横滚胶囊那样被滑出视口；极端矮屏时栏内自行滚动兜底。
  */
 @Composable
-private fun IconTypeChipsRow(
+private fun IconTypeRail(
     selected: AccountType,
+    modifier: Modifier = Modifier,
     onSelect: (AccountType) -> Unit,
 ) {
-    LazyRow(
-        contentPadding = PaddingValues(horizontal = 20.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    Column(
+        modifier = modifier
+            .verticalScroll(rememberScrollState())
+            .padding(start = 4.dp, top = 2.dp, bottom = 2.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        items(
-            items = AccountType.entries,
-            key = { it.name },
-        ) { type ->
+        AccountType.entries.forEach { type ->
             val isSelected = type == selected
-            Box(
+            Text(
+                type.label,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (isSelected) MiuixPrimary else TextSecondary,
+                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                textAlign = TextAlign.Center,
                 modifier = Modifier
-                    .heightIn(min = 44.dp)
-                    .clip(RoundedCornerShape(Radius.xxl))
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(Radius.lg))
                     .background(
-                        if (isSelected) MiuixPrimary.copy(alpha = 0.15f)
-                        else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f),
+                        if (isSelected) MiuixPrimary.copy(alpha = 0.10f)
+                        else Color.Transparent,
                     )
-                    .clickable { onSelect(type) }
-                    .padding(horizontal = 14.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    type.label,
-                    color = if (isSelected) MiuixPrimary else TextSecondary,
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                )
-            }
+                    .clickable { if (!isSelected) onSelect(type) }
+                    .padding(vertical = 11.dp),
+            )
         }
     }
 }
@@ -324,7 +327,7 @@ private fun IconRow(
                 else RoundedCornerShape(0.dp),
             )
             .background(MaterialTheme.colorScheme.surface)
-            .padding(horizontal = 12.dp, vertical = 4.dp),
+            .padding(horizontal = 6.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         icons.forEach { icon ->

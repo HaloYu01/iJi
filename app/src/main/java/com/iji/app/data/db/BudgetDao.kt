@@ -56,13 +56,14 @@ interface BudgetDao {
      * 某分类在某周期内的**实际支出**（分）。
      *
      * 口径与既有月度预算保持一致（MainViewModel.budgetExpenseCents）：
-     * 只统计支出、剔除 `excludeFromBudget`，按 `amountCents` 求和（不减 discountCents）。
+     * 只统计支出、剔除 `excludeFromBudget`，按净额 `amountCents - refundedCents` 求和
+     * （不减 discountCents）；全额退的账单不再消耗预算。
      *
      * @param categoryId 空串表示不限制分类（总预算）
      */
     @Query(
         """
-        SELECT COALESCE(SUM(amountCents), 0) FROM transactions
+        SELECT COALESCE(SUM(amountCents - refundedCents), 0) FROM transactions
         WHERE type = 'EXPENSE'
           AND excludeFromBudget = 0
           AND ledgerId = :ledgerId

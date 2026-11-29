@@ -1,19 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">i记</string>
-    <!-- 无障碍服务（支付通知自动记账）说明：应用商店审核与用户信任都依赖这段文字是否如实描述用途 -->
+    <!-- 系统无障碍列表的服务显示名复用 app_name，用途说明走 config 的 summary；说明文字如实描述用途，商店审核与用户信任都依赖 -->
     <string name="accessibility_payment_label">支付通知自动记账</string>
-    <string name="accessibility_payment_desc">开启后，本应用做三件事：①读取通知栏中支付类通知的文字（如微信、支付宝的付款提示）；②「全自动记账」开启时，读取你正在查看的支付类应用（微信、支付宝、云闪付、美团、京东、拼多多、抖音）账单页上的文字，用来识别金额、商户与时间；③你主动点击「识屏」时截取当前画面做本地识别。不会模拟点击，也不会自动入账——识别结果必须由你确认后才写入账本；解析全部在本机完成，内容不会上传到任何服务器。</string>
-    <!-- 音量键快捷识屏：随用随启，不常驻 -->
-    <string name="volume_key_accessibility_label">音量键识屏记账</string>
-    <string name="volume_key_accessibility_desc">在系统「无障碍」中为本服务开启「音量键快捷方式」后，同时按住音量上 + 下约 3 秒会截取当前屏幕并在本机识别账单，识别完即退出（不常驻、不读取界面内容、不监听其他按键）。若应用内的「音量键快捷识屏」开关未开启，或 Shizuku 与无障碍截屏都不可用，只会提示原因或打开本应用让你去授权。</string>
+    <string name="accessibility_payment_desc">开启后，本应用做三件事：①读取通知栏中支付类通知的文字（如微信、支付宝的付款提示）；②「全自动记账」开启时，读取你正在查看的支付类应用（微信、支付宝、云闪付、美团、京东、拼多多、抖音）账单页上的文字，用来识别金额、商户与时间；③你主动点击「识屏」（应用内按钮 / 控制中心磁贴 / 同时按住两个音量键）时截取当前画面做本地识别。开启音量键触发后，服务会接收按键事件用于检测「同时按住两个音量键」的组合，其余按键不处理、不记录、不拦截音量调节。不会模拟点击，也不会自动入账——识别结果必须由你确认后才写入账本；解析全部在本机完成，内容不会上传到任何服务器。</string>
     <!-- 下拉快捷开关：识屏记账（Shizuku） -->
     <string name="tile_scan_label">识屏记账</string>
     <string name="tile_scan_ready">点一下截屏识别</string>
     <string name="tile_scan_need_auth">点一下去授权</string>
-    <!-- 桌面长按快捷方式 -->
+    <string name="tile_scan_master_off">自动记账已关闭</string>
+    <!-- 桌面长按快捷方式：只配短标签，桌面会优先显示长标签 -->
+    <string name="shortcut_manual_short">手动记账</string>
+    <string name="shortcut_template_short">模板记账</string>
     <string name="shortcut_auto_short">自动记账</string>
-    <string name="shortcut_auto_long">打开自动记账设置</string>
     <string name="shortcut_capture_short">智能识别</string>
-    <string name="shortcut_capture_long">一句话或图片识别账单</string>
 </resources>

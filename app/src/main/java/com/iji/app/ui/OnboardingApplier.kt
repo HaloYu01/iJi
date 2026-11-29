@@ -53,7 +53,7 @@ data class OnboardingDraft(
             // CurrencyDisplay 由 MainViewModel 按当前账本同步，进程内可读，不必在组合期查 Room
             currencyCode = CurrencyDisplay.current.code,
             monthStartDay = SettingsRepository.getInt(context, "month_start_day", 1).coerceIn(1, 28),
-            weekStartDay = SettingsRepository.getInt(context, "week_start_day", 1).let { if (it == 7) 7 else 1 },
+            weekStartDay = SettingsRepository.getWeekStartDay(context),
             is24Hour = SettingsRepository.getBoolean(context, "is_24_hour", true),
             aiProviderId = AiConfig.getProvider(context),
             aiKey = AiConfig.getApiKey(context),

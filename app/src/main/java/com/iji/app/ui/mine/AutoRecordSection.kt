@@ -4,9 +4,15 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,6 +26,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,25 +37,37 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.iji.app.accessibility.AutoBookkeepingPrefs
 import com.iji.app.autorecord.AutoDiag
 import com.iji.app.autorecord.AutoListenPrefs
 import com.iji.app.autorecord.AutoPlatforms
 import com.iji.app.autorecord.AutoRecordStore
+import com.iji.app.data.model.TransactionType
+import com.iji.app.data.repository.LedgerSelection
+import com.iji.app.ui.add.AddTransactionSheet
+import com.iji.app.ui.components.IjiButtonFx
+import com.iji.app.ui.components.IjiSettingValue
+import com.iji.app.ui.components.IjiSettingsRow
 import com.iji.app.ui.components.WheelOptionDialog
-import com.iji.app.ui.overlay.BillOverlay
 import com.iji.app.ui.theme.MiuixPrimary
 import com.iji.app.ui.theme.Radius
 import com.iji.app.ui.theme.TextSecondary
 import java.text.SimpleDateFormat
+import java.time.Instant
+import java.time.ZoneId
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.utils.MiuixIndication
+import top.yukonga.miuix.kmp.icon.basic.ArrowRight
 
 /**
  * 全自动记账的界面构件——**与半自动完全分离，不复用半自动的卡片/设置行**。
@@ -126,25 +145,9 @@ fun AutoRecordPanel(
             if (action != null) {
                 ChipButton(text = action.first, onClick = action.second, primary = actionPrimary)
             }
-            OverlayPermissionEntry()
             DiagLogEntry()
         }
     }
-}
-
-/** 识别后没弹窗时的自助入口：跳系统悬浮窗设置（canDrawOverlays 在云闪付下会误报，不做硬判断）。 */
-@Composable
-private fun OverlayPermissionEntry() {
-    val context = LocalContext.current
-    Text(
-        text = "识别后没弹窗？检查悬浮窗权限",
-        style = MaterialTheme.typography.bodySmall,
-        color = TextSecondary,
-        modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
-            .clickable { BillOverlay.openPermissionSettings(context) }
-            .padding(vertical = 4.dp),
-    )
 }
 
 /** 一键复制诊断日志：不用 adb 也能拿到 miss / deliver / overlay 的失败原因。 */
@@ -170,62 +173,220 @@ private fun DiagLogEntry() {
 
 
 /**
- * 最近识别：只证明「它真的在跑」，所以没有记录时**整块都不出现**。
+ * 主页的「识别记录」入口：没有记录时也显示。
  *
- * 原来空态写了两行操作说明，正常使用时永远用不到；现在把位置留给真正的账单。
+ * 点击热区挂在整张卡上（而不是行内文字）：卡片只剩这一行，用户点到边上也算命中。
+ * 逐条补记、看明细、删除都在 [AutoRecordHistoryScreen]。
  */
 @Composable
-fun AutoRecordRecentCard(entries: List<AutoRecordStore.Entry>) {
-    if (entries.isEmpty()) return
+fun AutoRecordEntryCard(
+    entries: List<AutoRecordStore.Entry>,
+    onOpen: () -> Unit,
+) {
+    val pendingCount = entries.count { !it.status.startsWith("已确认") }
+    val interaction = remember { MutableInteractionSource() }
     Card(
         modifier = Modifier.fillMaxWidth(),
         cornerRadius = Radius.xxl,
         insideMargin = PaddingValues(0.dp),
         colors = CardDefaults.defaultColors(MaterialTheme.colorScheme.surface),
     ) {
-        Column(Modifier.padding(horizontal = 20.dp, vertical = 14.dp)) {
-            Text(
-                text = "最近",
-                style = MaterialTheme.typography.labelMedium,
-                color = TextSecondary,
-            )
-            Spacer(Modifier.height(8.dp))
-            entries.take(3).forEachIndexed { index, entry ->
-                if (index > 0) Spacer(Modifier.height(10.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = recentTime(entry.at),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary,
-                        modifier = Modifier.width(58.dp),
-                    )
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            text = entry.platform,
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Medium,
-                        )
-                        Text(
-                            // 账户一起显示：用户能立刻看出「这笔记到了哪个账户」，
-                            // 匹配不上时这里会是空的，比默默记错更早被发现
-                            text = if (entry.account.isBlank()) {
-                                "${entry.status} · 账户待选"
-                            } else {
-                                "${entry.status} · ${entry.account}"
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary,
-                        )
-                    }
-                    Text(
-                        text = (if (entry.income) "+" else "-") + AutoRecordStore.money(entry.amountCents),
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (entry.income) MiuixPrimary else MaterialTheme.colorScheme.onSurface,
-                    )
-                }
+        Box(
+            Modifier
+                .fillMaxWidth()
+                // 波纹按卡片圆角裁切，形状与热区完全重合；不裁的话是矩形，四角会溢出
+                .clip(RoundedCornerShape(Radius.xxl))
+                // 只取水波纹、不取全局的整卡缩放：0.94 对一张整宽卡片太夸张
+                .clickable(
+                    interactionSource = interaction,
+                    indication = MiuixIndication(IjiButtonFx.RippleColor),
+                    onClick = onOpen,
+                ),
+        ) {
+            IjiSettingsRow(
+                title = "识别记录",
+                subtitle = when {
+                    entries.isEmpty() -> "还没有记录，识别到会在这里留一条"
+                    pendingCount > 0 -> "$pendingCount 笔待入账，点开可记账"
+                    else -> null
+                },
+            ) {
+                IjiSettingValue(if (entries.isEmpty()) null else "${entries.size} 条")
             }
         }
+    }
+}
+
+/** 识别记录行：点开进记账面板或展开明细，长按删除 */
+@Composable
+internal fun AutoRecordEntryRow(
+    entry: AutoRecordStore.Entry,
+    expanded: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    /** false = 这一行点了不做展开（例如待确认记录点了直接进记账面板） */
+    expandable: Boolean = true,
+) {
+    val arrowAngle by animateFloatAsState(
+        targetValue = if (expandable && expanded) 90f else 0f,
+        animationSpec = tween(180),
+        label = "recentArrow",
+    )
+    val interaction = remember { MutableInteractionSource() }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            // 水平内边距放进 clickable 里面：热区铺满整行（两侧到卡片边缘），
+            // 与上面设置行的口径一致；波纹按行圆角裁切，不取全局的缩放反馈
+            .clip(RoundedCornerShape(Radius.md))
+            .combinedClickable(
+                interactionSource = interaction,
+                indication = MiuixIndication(IjiButtonFx.RippleColor),
+                onClick = onClick,
+                onLongClick = onLongClick,
+            )
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = recentTime(entry.at),
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary,
+                modifier = Modifier.width(58.dp),
+            )
+            Column(Modifier.weight(1f)) {
+                Text(
+                    // 通知渠道单独标出来：两种来源共用一个记录池，用户要能分清这条从哪来
+                    text = if (entry.channel == AutoRecordStore.CHANNEL_NOTIFY) {
+                        "通知 · ${entry.platform}"
+                    } else {
+                        entry.platform
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                )
+                Text(
+                    // 账户一起显示：用户能立刻看出「这笔记到了哪个账户」，
+                    // 匹配不上时这里会是空的，比默默记错更早被发现
+                    text = if (entry.account.isBlank()) {
+                        "${entry.status} · 账户待选"
+                    } else {
+                        "${entry.status} · ${entry.account}"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Text(
+                text = (if (entry.income) "+" else "-") + AutoRecordStore.money(entry.amountCents),
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = if (entry.income) MiuixPrimary else MaterialTheme.colorScheme.onSurface,
+            )
+            Spacer(Modifier.width(6.dp))
+            Icon(
+                MiuixIcons.Basic.ArrowRight,
+                contentDescription = when {
+                    !expandable -> "记账"
+                    expanded -> "收起明细"
+                    else -> "展开明细"
+                },
+                tint = TextSecondary,
+                modifier = Modifier
+                    .size(14.dp)
+                    .graphicsLayer { rotationZ = arrowAngle },
+            )
+        }
+        AnimatedVisibility(
+            visible = expandable && expanded,
+            enter = expandVertically(animationSpec = tween(180)),
+            exit = shrinkVertically(animationSpec = tween(180)),
+        ) {
+            Column(
+                modifier = Modifier.padding(start = 58.dp, top = 6.dp, bottom = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                EntryDetail("时间", recentFullTime(entry.at))
+                EntryDetail("账户", entry.account.ifBlank { "未匹配，确认时由你手选" })
+                EntryDetail(
+                    "渠道",
+                    if (entry.channel == AutoRecordStore.CHANNEL_NOTIFY) "支付通知" else "页面识别",
+                )
+                EntryDetail("记录", entry.key.takeLast(8).ifBlank { "旧版本记录" })
+            }
+        }
+    }
+}
+
+/**
+ * 待确认记录 → 记账面板：金额/类型/账户/时间/分类全部带过去，用户核对后再落库。
+ *
+ * 面板自己走新增分支（不经过 onConfirm），所以靠 [AddTransactionSheet.onSubmitted]
+ * 把这条识别记录回写成「已确认」；不回写的话列表会一直停在待确认，看起来像没记上。
+ */
+@Composable
+fun AutoRecordConfirmSheet(
+    entry: AutoRecordStore.Entry?,
+    onDismiss: () -> Unit,
+    onConfirmed: () -> Unit,
+) {
+    val context = LocalContext.current
+    // 两种渠道各有一套账本设置：历史里补记不能一律落到当前账本
+    val ledgerId = remember(entry) {
+        entry?.let {
+            AutoBookkeepingPrefs.effectiveLedger(
+                setting = if (it.channel == AutoRecordStore.CHANNEL_NOTIFY) {
+                    AutoBookkeepingPrefs.notifyLedger(context)
+                } else {
+                    AutoBookkeepingPrefs.ledger(context, auto = true)
+                },
+                current = LedgerSelection.current.value,
+            )
+        }
+    }
+    // 页面没给出交易时间时退回识别时刻：账单刚发生，比丢掉时间更接近事实
+    val zoned = entry?.let {
+        val at = if (it.timeMillis > 0) it.timeMillis else it.at
+        runCatching { Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()) }.getOrNull()
+    }
+    AddTransactionSheet(
+        show = entry != null,
+        onDismiss = onDismiss,
+        prefillType = entry?.let {
+            if (it.income) TransactionType.INCOME else TransactionType.EXPENSE
+        },
+        // 分类可能已被用户删掉：面板自己会退回默认分类
+        prefillCategoryId = entry?.categoryId?.takeIf { it.isNotBlank() },
+        prefillAmountCents = entry?.amountCents,
+        prefillNote = entry?.note?.takeIf { it.isNotBlank() },
+        prefillAccount = entry?.account?.takeIf { it.isNotBlank() },
+        prefillLedgerId = ledgerId,
+        prefillDate = zoned?.toLocalDate(),
+        prefillMinuteOfDay = zoned?.let { it.hour * 60 + it.minute } ?: -1,
+        onSubmitted = {
+            entry?.key?.takeIf { it.isNotBlank() }
+                ?.let { AutoRecordStore.markConfirmedByKey(context, it) }
+            onConfirmed()
+        },
+    )
+}
+
+@Composable
+private fun EntryDetail(label: String, value: String) {
+    Row {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = TextSecondary,
+            modifier = Modifier.width(40.dp),
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
+        )
     }
 }
 
@@ -295,115 +456,6 @@ fun AutoAssetMappingCard(
                 onMap(it)
             },
         )
-    }
-}
-
-/**
- * 后台保护：把「为什么会被系统清理」翻译成三件可执行的事。
- *
- * 三项里只有前两项能自动检测（省电策略、通知权限），后台锁定系统不提供查询，
- * 只能写操作路径。不把它们塞进入口流程，是因为全自动不配置也能用——
- * 这一卡是「想更稳」的加分项，不是使用前提。
- */
-@Composable
-fun AutoBackgroundProtectionCard(
-    batteryUnrestricted: Boolean,
-    notificationsEnabled: Boolean,
-    onOpenBattery: () -> Unit,
-    onOpenNotifications: () -> Unit,
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        cornerRadius = Radius.xxl,
-        insideMargin = PaddingValues(0.dp),
-        colors = CardDefaults.defaultColors(MaterialTheme.colorScheme.surface),
-    ) {
-        Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
-            Text(
-                text = "后台保护",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Text(
-                text = if (batteryUnrestricted && notificationsEnabled) {
-                    "已就绪：清理后台后自动记账仍会继续运行"
-                } else {
-                    "国产系统的「清理后台」会强制停止应用，顺手把无障碍也关掉"
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = TextSecondary,
-                lineHeight = 18.sp,
-                modifier = Modifier.padding(top = 4.dp),
-            )
-            Spacer(Modifier.height(12.dp))
-            ProtectionsRow(
-                title = "省电策略",
-                value = if (batteryUnrestricted) "无限制" else "受限制",
-                fixable = !batteryUnrestricted,
-                action = "去设置",
-                onAction = onOpenBattery,
-            )
-            Spacer(Modifier.height(10.dp))
-            ProtectionsRow(
-                title = "通知权限",
-                value = if (notificationsEnabled) "已允许" else "未允许",
-                fixable = !notificationsEnabled,
-                action = "去开启",
-                onAction = onOpenNotifications,
-            )
-            Spacer(Modifier.height(10.dp))
-            ProtectionsRow(
-                title = "后台锁定",
-                value = "需在最近任务里长按卡片加锁",
-                fixable = false,
-                action = null,
-                onAction = null,
-            )
-        }
-    }
-}
-
-@Composable
-private fun ProtectionsRow(
-    title: String,
-    value: String,
-    fixable: Boolean,
-    action: String?,
-    onAction: (() -> Unit)?,
-) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(text = title, style = MaterialTheme.typography.bodyMedium)
-            Text(
-                text = value,
-                style = MaterialTheme.typography.bodySmall,
-                color = if (fixable) MiuixPrimary else TextSecondary,
-                lineHeight = 16.sp,
-            )
-        }
-        if (action != null && onAction != null) {
-            Row(
-                modifier = Modifier
-                    .clip(CircleShape)
-                    .background(
-                        if (fixable) MiuixPrimary.copy(alpha = 0.12f) else TextSecondary.copy(alpha = 0.08f),
-                    )
-                    .clickable(onClick = onAction)
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
-            ) {
-                Text(
-                    text = action,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (fixable) MiuixPrimary else TextSecondary,
-                )
-            }
-        } else {
-            Text(
-                text = "手动",
-                style = MaterialTheme.typography.labelMedium,
-                color = TextSecondary,
-            )
-        }
     }
 }
 
@@ -507,3 +559,7 @@ private fun recentTime(at: Long): String {
         Locale.getDefault(),
     ).format(Date(at))
 }
+
+/** 明细里的完整时间：列表只给时分，展开后要能对上诊断日志 */
+private fun recentFullTime(at: Long): String =
+    SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(at))

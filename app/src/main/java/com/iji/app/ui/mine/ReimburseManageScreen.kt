@@ -33,6 +33,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.iji.app.MainViewModel
 import com.iji.app.data.model.ReimburseState
 import com.iji.app.data.model.Transaction
+import com.iji.app.data.model.netCents
 import com.iji.app.data.repository.CategoryCatalog
 import com.iji.app.ui.components.CategoryIconImage
 import com.iji.app.ui.components.formatMoney
@@ -65,16 +66,17 @@ fun ReimburseManageScreen(
     val transactions by app.transactions.collectAsStateWithLifecycle()
 
     val related = transactions.filter { it.reimburseState != ReimburseState.NONE }
-    // 待确认（对方说还了 / 我已还待确认）的钱还没真正落袋，和待收回一起算，避免汇总额突然变少
+    // 待确认（对方说还了 / 我已还待确认）的钱还没真正落袋，和待收回一起算，避免汇总额突然变少。
+    // 净额口径：垫付被退款冲减的部分（refundedCents）不再算待收回
     val pendingCents = related.filter { it.reimburseState.isOpen }
-        .sumOf { it.amountCents }
+        .sumOf { it.netCents }
     val settledCents = related.filter { it.reimburseState == ReimburseState.SETTLED }
-        .sumOf { it.amountCents }
+        .sumOf { it.netCents }
     // 按对方归集；未填写对方的归到「未注明」一组，避免这类记录被悄悄漏掉
     val groups = related
         .groupBy { it.counterparty.ifBlank { "未注明" } }
         .toList()
-        .sortedByDescending { (_, list) -> list.filter { it.reimburseState.isOpen }.sumOf { it.amountCents } }
+        .sortedByDescending { (_, list) -> list.filter { it.reimburseState.isOpen }.sumOf { it.netCents } }
 
     MineSubPage(title = "应收 / 垫付", onBack = onBack) {
         if (related.isEmpty()) {
@@ -131,7 +133,7 @@ fun ReimburseManageScreen(
         ) {
             groups.forEach { (name, list) ->
                 val groupPending = list.filter { it.reimburseState.isOpen }
-                    .sumOf { it.amountCents }
+                    .sumOf { it.netCents }
                 item {
                     Row(
                         modifier = Modifier
@@ -145,7 +147,7 @@ fun ReimburseManageScreen(
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.weight(1f),
                         )
-                        // 用 != 0L 而非> 0L：退款冲减后合计可能为负，> 0L 会把「待收回」误显示成「已结清」
+                        // 用 != 0L 而非 > 0L：超退后合计可能为负，> 0L 会把「待收回」误显示成「已结清」
                         if (groupPending != 0L) {
                             Text(
                                 "待收回 ${formatMoney(groupPending)}",

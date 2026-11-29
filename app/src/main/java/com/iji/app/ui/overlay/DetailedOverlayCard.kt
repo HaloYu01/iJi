@@ -68,8 +68,10 @@ import com.iji.app.ai.BillDraft
 import com.iji.app.data.db.DbProvider
 import com.iji.app.data.model.Category
 import com.iji.app.data.model.TransactionType
+import com.iji.app.data.model.WeekStart
 import com.iji.app.data.repository.CategoryCatalog
 import com.iji.app.data.repository.QuickBillWriter
+import com.iji.app.data.repository.SettingsRepository
 import com.iji.app.data.repository.TagStore
 import com.iji.app.ui.components.AccountIconImage
 import com.iji.app.ui.components.CategoryIconImage
@@ -85,7 +87,6 @@ import top.yukonga.miuix.kmp.icon.extended.Notes
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeController
-import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.YearMonth
 
@@ -233,6 +234,7 @@ internal fun DetailedOverlayCard(
                     date = draft.date,
                     excludeFromBudget = excludeFromBudget,
                     minuteOfDay = minuteOfDay,
+                    source = QuickBillWriter.sourceOf(context),
                 )
             }
             busy = false
@@ -1131,6 +1133,8 @@ private fun DatePanel(
     var month by remember { mutableStateOf(YearMonth.from(selected)) }
     var timeMode by remember { mutableStateOf(false) }
     val today = LocalDate.now()
+    // 迷你日历与主日历页同一周起点（1=周一/6=周六/7=周日）
+    val weekStart = SettingsRepository.getWeekStartDay(LocalContext.current)
 
     PanelScaffold(
         title = "日期",
@@ -1189,7 +1193,7 @@ private fun DatePanel(
                     )
                 }
                 Row(Modifier.fillMaxWidth().height(15.dp)) {
-                    listOf("一", "二", "三", "四", "五", "六", "日").forEach { label ->
+                    WeekStart.rotateLabels(listOf("一", "二", "三", "四", "五", "六", "日"), weekStart).forEach { label ->
                         Text(
                             text = label,
                             fontSize = 9.5.sp,
@@ -1200,7 +1204,7 @@ private fun DatePanel(
                     }
                 }
                 val firstDay = month.atDay(1)
-                val leading = (firstDay.dayOfWeek.value - DayOfWeek.MONDAY.value + 7) % 7
+                val leading = ((firstDay.dayOfWeek.value - weekStart) + 7) % 7
                 val dayCount = month.lengthOfMonth()
                 Column(Modifier.fillMaxWidth()) {
                     repeat(6) { week ->

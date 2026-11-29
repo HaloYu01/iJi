@@ -13,6 +13,9 @@
 
     canTakeScreenshot 只服务「半自动识屏」：用户主动点按钮 / 磁贴 / 音量键时
     取一帧当前画面做 OCR，不会后台自动截屏，图片不出设备。
+
+    canRequestFilterKeyEvents 只服务音量键触发（应用内开关是唯一开关）：检测
+    「同时按住两个音量键」的组合，其余按键原样放行、不处理不记录、不拦截音量调节。
 -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:description="@string/accessibility_payment_desc"
@@ -21,5 +24,7 @@
     android:notificationTimeout="200"
     android:canRetrieveWindowContent="true"
     android:canTakeScreenshot="true"
-    android:accessibilityFlags="flagDefault|flagIncludeNotImportantViews|flagReportViewIds|flagRetrieveInteractiveWindows|flagRequestEnhancedWebAccessibility"
+    android:canRequestFilterKeyEvents="true"
+    android:isAccessibilityTool="true"
+    android:accessibilityFlags="flagDefault|flagIncludeNotImportantViews|flagReportViewIds|flagRetrieveInteractiveWindows|flagRequestEnhancedWebAccessibility|flagRequestFilterKeyEvents"
     android:summary="@string/accessibility_payment_label" />

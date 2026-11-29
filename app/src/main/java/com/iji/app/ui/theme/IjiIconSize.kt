@@ -12,6 +12,7 @@ import androidx.compose.ui.unit.dp
  * |---|---|---|
  * | 行内/胶囊内的账户、分类小图标 | [Inline] | 16dp |
  * | 顶栏动作、行尾 chevron | [Action] | 22dp |
+ * | 顶栏玻璃钮内的自带圆底图形 | [TopBarCircled] | 26dp |
  * | 设置行彩色方块 / 方块内图标 | [BadgeBox] / [BadgeGlyph] | 28 / 20dp |
  * | 高密度图表行、多选 chip | [Compact] | 32dp |
  * | 统计分类构成行 | [ChartRow] | 30dp |
@@ -27,6 +28,12 @@ import androidx.compose.ui.unit.dp
 object IjiIconSize {
     val Inline = 16.dp
     val Action = 22.dp
+
+    /**
+     * 自带圆底描边的顶栏图形（如「我的」入口的 ContactsCircle）：图形外圈留白吃掉了
+     * 视觉分量，同 dp 下比裸线条图标小一圈，需放大一档才与相邻动作键协调。
+     */
+    val TopBarCircled = 26.dp
 
     val BadgeBox = 28.dp
     val BadgeGlyph = 20.dp

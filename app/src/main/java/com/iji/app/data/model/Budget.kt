@@ -7,7 +7,7 @@ enum class BudgetPeriodType {
     /** 自然月 */
     MONTH,
 
-    /** 自然周（周一为首日，ISO 周） */
+    /** 自然周（首日跟随「周开始日」设置，默认周一 = ISO 周） */
     WEEK,
 
     /** 自然年 */

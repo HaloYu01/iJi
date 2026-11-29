@@ -42,6 +42,35 @@ data class Category(
  * 账户为内置账户之一，标签为可自定义的字符串列表。
  */
 /**
+ * 记录方式：这笔账是怎么进到库里的。
+ *
+ * 用来区分「自己手记」与「系统识别后确认」，排查对账差异时第一眼看的就是它；
+ * 老数据与未知来源统一按 [MANUAL]，不臆造更细的来源。
+ */
+enum class RecordSource {
+    /** 手动记账：记一笔面板手填 */
+    MANUAL,
+    /** 全自动记账：全自动工作流识别后落库 */
+    AUTO,
+    /** 半自动记账：主动识屏 / 悬浮窗确认后落库 */
+    SEMI_AUTO,
+    /** 周期记账：由周期规则自动生成 */
+    RECURRING,
+    /** 批量导入：CSV / 备份 / 截图批量 */
+    IMPORT,
+    ;
+
+    val label: String
+        get() = when (this) {
+            MANUAL -> "手动记账"
+            AUTO -> "全自动记账"
+            SEMI_AUTO -> "半自动记账"
+            RECURRING -> "周期记账"
+            IMPORT -> "批量导入"
+        }
+}
+
+/**
  * 垫付 / 借款状态：用于应收应付追踪（最容易丢钱的一段）。
  *
  * - [NONE]：普通交易，不涉及应收应付（**在借入 / 借出分类下按 [PENDING] 对待**，
@@ -107,13 +136,11 @@ data class Transaction(
      * 各分账金额之和应当等于 [amountCents]（由写入方保证）。
      */
     val splits: List<PaymentSplit> = emptyList(),
+    /** 已退金额（分，正数）：退款直接标注在原账单上，统计/预算/余额一律用 [netCents]；仅支出有语义 */
+    val refundedCents: Long = 0L,
     /**
-     * 本笔退款所关联的**原消费账单 id**；0 表示不是退款或未关联。
-     *
-     * 退款在数据上就是一笔负数支出（账户收钱、统计冲减、报销应收自动抵扣），
-     * 这个字段**不参与任何金额聚合**，纯粹用于溯源自哪个账单，
-     * 以便在列表上显示「这笔消费的净成本」。
-     * 账单 id 由时间戳生成，永远不会是 0，故 0 可安全表示「无关联」。
+     * 已废弃：旧「退款单 → 原账单」关联（退款曾是一笔负数支出，v26 起改为挂原账单）。
+     * 不再写入、不再参与聚合；列保留是为了不做破坏性 schema 变更，历史值仅存档。
      */
     val refundOfId: Long = 0L,
     /**
@@ -131,7 +158,23 @@ data class Transaction(
      * 所以默认 -1，只有明确选过时分的入口（识屏详细卡片）才写入。
      */
     val minuteOfDay: Int = -1,
+    /** 记录方式（见 [RecordSource]）；只描述入库路径，不参与任何金额聚合 */
+    val recordSource: RecordSource = RecordSource.MANUAL,
+    /**
+     * 关联账单 id 列表（相互关联，双向维护）。
+     *
+     * 用于把「同一件事」的多笔账串起来（退款与原消费、分期各期、报销与垫付…），
+     * **不参与任何金额聚合**：只是导航入口，避免为查一笔账翻整个列表。
+     */
+    val relatedIds: List<Long> = emptyList(),
 )
+
+/**
+ * 净额 = 金额 − 已退部分：退款直接标注在原支出账单上（[Transaction.refundedCents]），
+ * 统计 / 预算 / 余额一律按它聚合。非支出类型没有退款语义，恒等于 [Transaction.amountCents]。
+ */
+val Transaction.netCents: Long
+    get() = if (type == TransactionType.EXPENSE) amountCents - refundedCents else amountCents
 
 /**
  * 组合付款的单笔分账：从 [account] 支出（或收入）[amountCents] 分。
@@ -174,7 +217,7 @@ data class Account(
 object PresetTags {
     val all = listOf("餐饮", "交通", "购物", "工作", "学习", "生活", "旅行", "人情", "医疗", "娱乐")
 
-    /** 标签默认颜色映射 */
+    /** 标签默认颜色映射（与分类出厂色同一套高饱和原版） */
     val colors = mapOf(
         "餐饮" to 0xFFFF6B35,
         "交通" to 0xFF3B82F6,

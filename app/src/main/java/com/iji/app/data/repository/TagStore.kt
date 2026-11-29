@@ -21,8 +21,8 @@ private val KEY_TAGS = stringPreferencesKey("tags")
  */
 object TagStore {
 
-    /** 首次使用时的默认标签（与原硬编码列表保持一致，避免老用户看到标签突然变少） */
-    val DEFAULT: List<String> = listOf("工作", "生活", "娱乐", "美食", "旅行", "学习")
+    /** 首次使用不预置标签，由用户自行创建 */
+    val DEFAULT: List<String> = emptyList()
 
     fun observe(context: Context): Flow<List<String>> =
         context.tagDataStore.data.map { prefs ->

@@ -1,7 +1,7 @@
 package com.iji.app.capture
 
 import android.content.Context
-import com.iji.app.accessibility.PaymentNotifyAccessibilityService
+import com.google.android.accessibility.selecttospeak.SelectToSpeakService
 import com.iji.app.shizuku.ShizukuBridge
 import com.iji.app.shizuku.ShizukuState
 
@@ -9,7 +9,7 @@ import com.iji.app.shizuku.ShizukuState
  * 截屏记账时的「前台应用」识别：只取**包名**，不读界面控件、不解析屏幕文字。
  *
  * 为什么两条来源：Shizuku 可用时 `dumpsys` 给的是此刻真实焦点窗口（实时、准）；
- * 只开了无障碍的用户则由 [PaymentNotifyAccessibilityService] 缓存窗口切换事件里的包名。
+ * 只开了无障碍的用户则由 [SelectToSpeakService] 缓存窗口切换事件里的包名。
  * 两条都拿不到就返回 null —— 前台应用只是辅助信息，识别必须照常进行，绝不因此报错或阻塞。
  *
  * 隐私：包名只在本次识屏的内存里用（选账户 + 通知里的一句来源），不落库、不上传；
@@ -90,7 +90,7 @@ object ForegroundAppResolver {
         if (ShizukuBridge.state(context) == ShizukuState.READY) {
             parseDumpsys(ShizukuBridge.exec(context, FOCUS_CMD), selfPkg)?.let { return it }
         }
-        return PaymentNotifyAccessibilityService.foregroundPackage()
+        return SelectToSpeakService.foregroundPackage()
             .takeIf { isBillAppCandidate(it, selfPkg) }
     }
 }

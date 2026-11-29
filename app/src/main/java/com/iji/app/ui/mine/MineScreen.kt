@@ -26,7 +26,6 @@ import com.iji.app.ui.components.topbar.LiquidTopBarButton
 import com.iji.app.ui.components.topbar.topBarContentInset
 import com.iji.app.ui.components.topbar.rememberTopBarScrollBehavior
 import com.iji.app.ui.components.IjiDialog
-import com.iji.app.ui.components.IjiSettingsDivider
 import com.iji.app.ui.components.RowLeadingIcon
 import com.iji.app.ui.components.IjiTopBar
 import com.iji.app.ui.components.ijiTopBarContentPadding
@@ -57,13 +56,12 @@ import com.iji.app.ui.theme.AppleGreen
 import com.iji.app.ui.theme.AppleIndigo
 import com.iji.app.ui.theme.AppleOrange
 import com.iji.app.ui.theme.ApplePurple
+import com.iji.app.ui.components.GlassIcons
 import com.iji.app.ui.theme.MiuixPrimary
 import com.iji.app.ui.theme.MiuixPrimaryDark
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.basic.ArrowRight
-import top.yukonga.miuix.kmp.icon.extended.Backup
-import top.yukonga.miuix.kmp.icon.extended.BankCards
 import top.yukonga.miuix.kmp.icon.extended.ChevronBackward
 import top.yukonga.miuix.kmp.icon.extended.Copy
 import top.yukonga.miuix.kmp.icon.extended.Download
@@ -76,7 +74,6 @@ import top.yukonga.miuix.kmp.icon.extended.Notes
 import top.yukonga.miuix.kmp.icon.extended.Pin
 import top.yukonga.miuix.kmp.icon.extended.Refresh
 import top.yukonga.miuix.kmp.icon.extended.Send
-import top.yukonga.miuix.kmp.icon.extended.Settings
 import top.yukonga.miuix.kmp.icon.extended.Weeks
 
 /**
@@ -227,11 +224,8 @@ fun MineScreen(
                     modifier = Modifier.padding(horizontal = LocalDimens.current.screenPadding),
                 ) {
                     SettingsRow(MiuixIcons.GridView, "分类管理") { onNavigate(Routes.CATEGORY_MANAGE) }
-                    IjiSettingsDivider()
-                    SettingsRow(MiuixIcons.BankCards, "账本管理") { onNavigate(Routes.LEDGER_MANAGE) }
-                    IjiSettingsDivider()
+                    SettingsRow(GlassIcons.Wallet, "账本管理") { onNavigate(Routes.LEDGER_MANAGE) }
                     SettingsRow(MiuixIcons.Copy, "记账模板") { onNavigate(Routes.TEMPLATE_MANAGE) }
-                    IjiSettingsDivider()
                     SettingsRow(MiuixIcons.Pin, "标签管理") { onNavigate(Routes.TAG_MANAGE) }
                 }
             }
@@ -243,9 +237,7 @@ fun MineScreen(
                     modifier = Modifier.padding(horizontal = LocalDimens.current.screenPadding),
                 ) {
                     SettingsRow(MiuixIcons.Months, "预算") { onNavigate(Routes.BUDGET) }
-                    IjiSettingsDivider()
                     SettingsRow(MiuixIcons.Weeks, "周期账单") { onNavigate(Routes.RECURRING_MANAGE) }
-                    IjiSettingsDivider()
                     SettingsRow(MiuixIcons.Send, "应收 / 垫付") { onNavigate(Routes.REIMBURSE_MANAGE) }
                 }
             }
@@ -257,12 +249,9 @@ fun MineScreen(
                     modifier = Modifier.padding(horizontal = LocalDimens.current.screenPadding),
                 ) {
                     SettingsRow(MiuixIcons.Refresh, "自动记账") { onNavigate(Routes.AUTO_BOOKKEEPING) }
-                    IjiSettingsDivider()
                     SettingsRow(MiuixIcons.Notes, "智能识别") { onNavigate(Routes.SMART_CAPTURE) }
-                    IjiSettingsDivider()
-                    SettingsRow(Icons.Default.AutoAwesome, "AI 记账") { onNavigate(Routes.AI) }
-                    IjiSettingsDivider()
-                    SettingsRow(MiuixIcons.Copy, "提示词与规则") { onNavigate(Routes.PROMPTS) }
+                    SettingsRow(Icons.Default.AutoAwesome, "AI 配置") { onNavigate(Routes.AI) }
+                    SettingsRow(GlassIcons.BorderlessCanvas, "提示词与规则") { onNavigate(Routes.PROMPTS) }
                 }
             }
 
@@ -272,10 +261,9 @@ fun MineScreen(
                     accent = AppleGreen,
                     modifier = Modifier.padding(horizontal = LocalDimens.current.screenPadding),
                 ) {
-                    SettingsRow(MiuixIcons.Backup, "数据与备份") {
+                    SettingsRow(GlassIcons.Cloud, "数据与备份") {
                         onNavigate(Routes.BACKUP_SETTINGS)
                     }
-                    IjiSettingsDivider()
                     SettingsRow(
                         MiuixIcons.Download,
                         "账单导入/导出",
@@ -290,8 +278,7 @@ fun MineScreen(
                     accent = AppleOrange,
                     modifier = Modifier.padding(horizontal = LocalDimens.current.screenPadding),
                 ) {
-                    SettingsRow(MiuixIcons.Settings, "偏好设置") { onNavigate(Routes.PREFERENCES) }
-                    IjiSettingsDivider()
+                    SettingsRow(GlassIcons.Theme, "偏好设置") { onNavigate(Routes.PREFERENCES) }
                     SettingsRow(MiuixIcons.Lock, "密码保护", summary = lockSummary) { onNavigate(Routes.PASSWORD_PROTECT) }
                 }
             }
@@ -303,9 +290,7 @@ fun MineScreen(
                     modifier = Modifier.padding(horizontal = LocalDimens.current.screenPadding),
                 ) {
                     SettingsRow(MiuixIcons.Help, "引导教程") { onNavigate(Routes.GUIDE_TUTORIAL) }
-                    IjiSettingsDivider()
-                    SettingsRow(MiuixIcons.Notes, "捐赠支出") { onNavigate(Routes.DONATION) }
-                    IjiSettingsDivider()
+                    SettingsRow(GlassIcons.CircleDiamondFill, "捐赠支出") { onNavigate(Routes.DONATION) }
                     SettingsRow(MiuixIcons.Info, "关于应用") { onNavigate(Routes.ABOUT) }
                 }
             }
@@ -457,9 +442,10 @@ private fun SettingsRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable { onClick() }
-            // 行高 52dp → 56dp：P2-3 加了左图标方块（28dp 高于 bodyLarge 的 24dp），
-            // 14 行合计约多 56dp 高度。想回到 52dp 就让 RowLeadingIcon 用 boxSize = 24.dp。
-            .padding(horizontal = 20.dp, vertical = 14.dp),
+            // 组内不画分隔线（与 HyperOS 设置一致，靠行高与留白分行）：
+            // 行高 56dp → 60dp，线拿掉后行间留白才有 32dp，不至于贴在一起。
+            // 想回到 56dp 就把 vertical 改回 14dp。RowLeadingIcon 用 boxSize = 24.dp 可再省 4dp。
+            .padding(horizontal = 20.dp, vertical = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         RowLeadingIcon(icon, LocalSettingsAccent.current)

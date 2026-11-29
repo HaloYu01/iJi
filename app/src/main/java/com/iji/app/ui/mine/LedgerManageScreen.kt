@@ -41,7 +41,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.iji.app.MainViewModel
 import com.iji.app.data.model.Currency
 import com.iji.app.ui.components.IjiDialog
-import com.iji.app.ui.components.IjiPrimaryButtonBlue
 import com.iji.app.ui.components.IjiTextAction
 import com.iji.app.ui.components.LocalSnackbarController
 import com.iji.app.ui.components.WheelOptionDialog
@@ -178,7 +177,7 @@ fun LedgerManageScreen(
                         .fillMaxWidth()
                         .padding(vertical = 8.dp)
                         .clip(androidx.compose.foundation.shape.RoundedCornerShape(Radius.xxl))
-                        .background(IjiPrimaryButtonBlue)
+                        .background(MiuixPrimary)
                         .clickable {
                             newName = ""
                             // 默认沿用当前账本的币种：多数人新建账本并不是为了换币种

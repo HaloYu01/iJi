@@ -83,6 +83,30 @@ object TemplateRepository {
         }
     }
 
+    /**
+     * 账户改名时把模板的账户引用（account 与组合付款 splits[].account）迁到新名。
+     *
+     * 与 [reassignCategory] 同理：模板的账户是自由字符串，不迁的话模板会指向
+     * 一个已不存在的账户名，用它记出来的账余额联动会空转。
+     */
+    suspend fun reassignAccount(context: Context, from: String, to: String) {
+        if (from.isBlank() || from == to) return
+        mutate(context) { list ->
+            list.map { t ->
+                var next = t
+                if (next.account == from) next = next.copy(account = to)
+                if (next.splits.any { it.account == from }) {
+                    next = next.copy(
+                        splits = next.splits.map {
+                            if (it.account == from) it.copy(account = to) else it
+                        },
+                    )
+                }
+                next
+            }
+        }
+    }
+
     private suspend fun mutate(
         context: Context,
         transform: (List<TransactionTemplate>) -> List<TransactionTemplate>,

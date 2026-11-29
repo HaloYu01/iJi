@@ -19,9 +19,11 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.iji.app.ui.theme.Radius
 import com.iji.app.data.model.Transaction
+import com.iji.app.data.model.netCents
 import com.iji.app.data.model.TransactionType
 import com.iji.app.data.repository.CategoryCatalog
 import com.iji.app.ui.theme.ExpenseAmount
+import com.iji.app.ui.theme.DiscountGold
 import com.iji.app.ui.theme.IjiIconSize
 import com.iji.app.ui.theme.IncomeGreen
 import com.iji.app.ui.theme.MiuixPrimary
@@ -52,8 +54,6 @@ fun TransactionRow(
     titleFontWeight: FontWeight = FontWeight.SemiBold,
     showAccountUnderAmount: Boolean = false,
     amountOverrideCents: Long? = null,
-    /** 退款溯源说明（由调用方算好传入，本组件不查原始账单） */
-    refundNote: String = "",
     /**
      * 点附件缩略图的回调（参数是第几张）；**传了才渲染缩略图条**。
      *
@@ -95,90 +95,28 @@ fun TransactionRow(
         )
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            // 标题：有父级时合并为「一级-二级」（对照目标样式的「医疗-住院」），无父级只显示自身
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            // 标题：有父级时合并为「一级-二级」；状态角标顶对齐挂在标题右上角（见 [billBadge]）
+            Row(verticalAlignment = Alignment.Top) {
                 Text(
                     if (subName != null) "$subName-$mainName" else mainName,
                     style = MaterialTheme.typography.bodyLarge,
                     fontWeight = titleFontWeight,
                     color = if (excluded) TextSecondary else MaterialTheme.colorScheme.onSurface,
                 )
-                if (excluded) {
-                    Spacer(Modifier.width(8.dp))
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(Radius.xs))
-                            .background(MiuixPrimary.copy(alpha = 0.12f))
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                    ) {
-                        Text(
-                            "不计入",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MiuixPrimary,
-                        )
-                    }
+                if (excluded) billBadge("不计入", MiuixPrimary, bgAlpha = 0.12f)
+                if (tx.reimburse) billBadge("报销", IncomeGreen)
+                if (tx.discountCents > 0L) billBadge("惠" + formatMoney(tx.discountCents), DiscountGold, bgAlpha = 0.16f)
+                // 负数支出 = 退款/红字冲销：不标会被当成记错账
+                if (tx.type == TransactionType.EXPENSE && tx.amountCents < 0L) billBadge("退款", IncomeGreen)
+                if (tx.type == TransactionType.EXPENSE && tx.refundedCents > 0L) {
+                    billBadge("退" + formatMoney(tx.refundedCents), IncomeGreen)
                 }
-                if (tx.reimburse) {
-                    Spacer(Modifier.width(8.dp))
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(Radius.xs))
-                            .background(IncomeGreen.copy(alpha = 0.14f))
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                    ) {
-                        Text(
-                            "报销",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = IncomeGreen,
-                        )
-                    }
-                }
-                // 负数支出 = 退款：不标的话用户看到一行「+¥25.00 餐饮」会以为是记错了
-                if (tx.type == TransactionType.EXPENSE && tx.amountCents < 0L) {
-                    Spacer(Modifier.width(8.dp))
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(Radius.xs))
-                            .background(IncomeGreen.copy(alpha = 0.14f))
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                    ) {
-                        Text(
-                            "退款",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = IncomeGreen,
-                        )
-                    }
-                }
-                // 半填转账（只有一侧账户）无法联动余额，标出来以便用户补全；
-                // 两侧都空是「不带账户的转账」，属于合法状态，不加标记
+                // 半填转账（只有一侧账户）无法联动余额；两侧都空是合法状态，不标
                 if (tx.type == TransactionType.TRANSFER &&
                     (tx.account.isBlank() != tx.transferToAccount.isBlank())
                 ) {
-                    Spacer(Modifier.width(8.dp))
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(Radius.xs))
-                            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f))
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                    ) {
-                        Text(
-                            "待补全",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface,
-                        )
-                    }
+                    billBadge("待补全", MaterialTheme.colorScheme.onSurface)
                 }
-            }
-            // 退款溯源行：原账单显示「已退 ¥X · 净 ¥Y」，退款行显示「退款自 …」
-            if (refundNote.isNotBlank()) {
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    refundNote,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
             }
             Spacer(Modifier.height(2.dp))
             // 副行：调用方覆盖 / 否则 时间 · 备注 · #标签
@@ -191,12 +129,12 @@ fun TransactionRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             } else {
-                // 副行只保留「时间 · 备注」；标签移到下方胶囊行（对照目标样式）
+                // 副行只保留「时间 备注」，用一个空格分开，不用间隔点（用户要求）；标签移到下方胶囊行
                 Text(
                     buildAnnotatedString {
                         append(timeStr)
                         if (tx.note.isNotBlank()) {
-                            append(" · ")
+                            append(" ")
                             append(tx.note)
                         }
                     },
@@ -206,10 +144,8 @@ fun TransactionRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            // 优惠 + 标签胶囊行：浅灰底、小圆角（有优惠/有标签才渲染，行高不为空撑）
-            // 放在 if/else **外面**：首页 / 日历 / 账户详情三处列表都显示，样式统一
+            // 标签胶囊行：浅灰底、小圆角；放在 if/else **外面**，三处列表样式统一
             val pills = buildList {
-                if (tx.discountCents > 0L) add("优惠" + formatMoney(tx.discountCents))
                 tx.tags.forEach { add("#$it") }
             }
             if (pills.isNotEmpty()) {
@@ -235,17 +171,20 @@ fun TransactionRow(
             }
         }
         Column(horizontalAlignment = Alignment.End) {
-            // 组合付款在「账户详情页」只该显示该账户分担的那一份，
-            // 否则一笔 ¥100 的分摊在两个账户下都会显示 ¥100
+            // 组合付款在「账户详情页」只该显示该账户分担的那一份，否则整额重复显示
             val shownCents = amountOverrideCents ?: tx.amountCents
+            // 退款划线 + 净额是**整单**口径；账户详情页的份额覆盖没有单账户的退款分摊，不套用
+            val refundShown = tx.type == TransactionType.EXPENSE &&
+                tx.refundedCents > 0L && amountOverrideCents == null
+            val displayCents = if (refundShown) tx.netCents else shownCents
             val amountColor = when (tx.type) {
                 // 全局约定：消费红 / 收入绿；配色跟资金流向翻转——
                 // 负数支出=退款（钱收回来→绿）、负数收入=红字冲正（钱出去→红），与 formatSignedMoney 一致
-                TransactionType.EXPENSE -> if (shownCents < 0) IncomeGreen else ExpenseAmount
-                TransactionType.INCOME -> if (shownCents < 0) ExpenseAmount else IncomeGreen
+                TransactionType.EXPENSE -> if (displayCents < 0) IncomeGreen else ExpenseAmount
+                TransactionType.INCOME -> if (displayCents < 0) ExpenseAmount else IncomeGreen
                 TransactionType.TRANSFER -> TextSecondary
             }.let { if (excluded) TextSecondary else it }
-            // 有优惠：同一行「划线原价（小、灰） + 实付（大、彩色）」，字号与颜色双重对比
+            // 有优惠/退款：同一行「划线原价（小、灰） + 实付/净额（大、彩色）」
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (tx.discountCents > 0L) {
                     Text(
@@ -256,10 +195,18 @@ fun TransactionRow(
                     )
                     Spacer(Modifier.width(6.dp))
                 }
+                if (refundShown) {
+                    Text(
+                        formatMoney(shownCents),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary,
+                        textDecoration = TextDecoration.LineThrough,
+                    )
+                    Spacer(Modifier.width(6.dp))
+                }
                 Text(
-                    // 走统一的带符号格式化：原先这里自己写了一遍 `"-" + formatMoney(...)`，
-                    // 遇到负数金额会输出 `--¥25.00`
-                    formatSignedMoney(tx.type, shownCents),
+                    // 统一带符号格式化，别处再拼 "-" 会把负数输出成 `--¥25.00`
+                    formatSignedMoney(tx.type, displayCents),
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = amountColor,
@@ -295,5 +242,24 @@ fun TransactionRow(
                 )
             }
         }
+    }
+}
+
+/** 状态角标：小一号、顶对齐挂在标题右上角，不与标题抢视觉权重；各标识共用一套尺寸 */
+@Composable
+private fun billBadge(text: String, color: Color, bgAlpha: Float = 0.14f) {
+    Spacer(Modifier.width(4.dp))
+    Box(
+        modifier = Modifier
+            .padding(top = 2.dp)
+            .clip(RoundedCornerShape(50))
+            .background(color.copy(alpha = bgAlpha))
+            .padding(horizontal = 4.dp, vertical = 1.dp),
+    ) {
+        Text(
+            text,
+            style = MaterialTheme.typography.labelSmall,
+            color = color,
+        )
     }
 }

@@ -28,6 +28,7 @@ import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.iji.app.budget.NotificationHelper
+import com.iji.app.data.model.WeekStart
 import com.iji.app.data.repository.SettingsRepository
 import com.iji.app.reminder.ReminderScheduler
 import com.iji.app.reminder.SuperIslandNotifier
@@ -65,7 +66,11 @@ private fun themeLabel(value: String) = when (value) {
     else -> "跟随系统"
 }
 
-private fun weekStartLabel(day: Int) = if (day == 7) "周日" else "周一"
+private fun weekStartLabel(day: Int) = when (day) {
+    WeekStart.SATURDAY -> "周六"
+    WeekStart.SUNDAY -> "周日"
+    else -> "周一"
+}
 
 /**
  * 偏好设置：外观 / 提醒 / 超级岛 / 时间 / 动效与手感。
@@ -85,7 +90,7 @@ fun PreferencesScreen(
     val scope = rememberCoroutineScope()
 
     var picker by remember { mutableStateOf<Picker?>(null) }
-    // 选项少的（主题颜色 3 项 / 周开始日 2 项）不再开滚轮弹窗，改为行旁浮出的 LiquidGlass 面板。
+    // 选项少的（主题颜色 3 项 / 周开始日 3 项）不再开滚轮弹窗，改为行旁浮出的 LiquidGlass 面板。
     // 锚点bounds / 宿主原点都用**窗口坐标**（popup 层与页面坐标系可能差状态栏高度，见 OverlayHost）
     var themeCardOpen by remember { mutableStateOf(false) }
     var weekStartCardOpen by remember { mutableStateOf(false) }
@@ -402,7 +407,7 @@ fun PreferencesScreen(
                             translationY = b.top - 26.dp.toPx() - weekHostOrigin.value.y
                         },
                 ) {
-                    listOf(1, 7).forEach { day ->
+                    listOf(WeekStart.MONDAY, WeekStart.SATURDAY, WeekStart.SUNDAY).forEach { day ->
                         LiquidGlassDropdownMenuItem(
                             text = weekStartLabel(day),
                             selected = day == weekStartDay,

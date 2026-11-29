@@ -39,8 +39,8 @@ android {
         targetSdk = 36
         // 版本口径：versionName 与 AboutData.changelogData 的第一条必须对应；
         // 发布日期只记在更新日志里，页面通过 changelogOf(versionName) 取，不另设常量。
-        versionCode = 5
-        versionName = "1.0.1"
+        versionCode = 7
+        versionName = "1.0.4"
     }
 
     signingConfigs {
@@ -63,6 +63,23 @@ android {
                 "proguard-rules.pro"
             )
             if (hasReleaseSigning) signingConfig = signingConfigs.getByName("release")
+        }
+        // 保活诊断用：与 debug 唯一差异是 debuggable=false（HyperOS SwipeUpClean
+        // 对 DEBUGGABLE 应用走 force-stop 级划卡清理的验证构建）。定位后可删。
+        create("releasetest") {
+            initWith(getByName("release"))
+            matchingFallbacks += listOf("release")
+            signingConfig = signingConfigs.getByName("debug")
+            isMinifyEnabled = false
+            isShrinkResources = false
+            isDebuggable = false
+        }
+        debug {
+            // 双版本隔离：debug 以 com.haloyu.iji.debug 独立包名安装，可与正式版并存，
+            // 数据、账号、系统授权互不影响；manifest 的 ${applicationId} 与代码里的
+            // context.packageName 自动跟随。不加 versionNameSuffix，否则 changelogOf()
+            // 按 versionName 匹配更新日志会落空（见 AboutData.kt）。
+            applicationIdSuffix = ".debug"
         }
     }
 
@@ -92,6 +109,20 @@ android {
         aidl = true
         // 保留 BuildConfig 生成（调试判断与部分依赖仍会读 BuildConfig.DEBUG）
         buildConfig = true
+    }
+
+    // POI 的传递依赖带多份 META-INF 声明文件，打包时会冲突；这些文件运行时用不到
+    packaging {
+        resources {
+            excludes += setOf(
+                "META-INF/DEPENDENCIES",
+                "META-INF/LICENSE",
+                "META-INF/LICENSE.txt",
+                "META-INF/NOTICE",
+                "META-INF/NOTICE.txt",
+                "META-INF/INDEX.LIST",
+            )
+        }
     }
 }
 
@@ -158,6 +189,9 @@ dependencies {
     implementation("org.jetbrains:annotations:26.1.0")
 
     debugImplementation(libs.androidx.ui.tooling)
+
+    // Excel 读取（xls/xlsx）：与 Tally 同款，恢复一木 .xls 与微信 .xlsx 的导入能力
+    implementation("org.apache.poi:poi-ooxml:5.2.3")
 
     // 单元测试（P1-4：建立测试基线，防止回归）
     testImplementation(libs.junit)

@@ -35,16 +35,15 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.iji.app.DaySummary
 import com.iji.app.MainViewModel
 import com.iji.app.data.model.Transaction
-import com.iji.app.ui.add.AddTransactionSheet
-import com.iji.app.ui.components.BillDetailDialog
 import com.iji.app.ui.components.ContentState
-import com.iji.app.ui.components.IjiTextAction
+import com.iji.app.ui.components.IjiIcons
 import com.iji.app.ui.components.IjiTopBar
 import com.iji.app.ui.components.StateView
 import com.iji.app.ui.components.TransactionRow
 import com.iji.app.ui.components.formatMoney
 import com.iji.app.ui.components.ijiTopBarContentPadding
 import com.iji.app.ui.components.ijiTopBarRecordHeight
+import com.iji.app.ui.components.topbar.LiquidTopBarButton
 import com.iji.app.ui.components.topbar.rememberTopBarScrollBehavior
 import com.iji.app.ui.components.topbar.topBarContentInset
 import com.iji.app.ui.theme.ExpenseAmount
@@ -75,6 +74,7 @@ private val LocalDateSaver = Saver<LocalDate, String>(
 @Composable
 fun CalendarScreen(
     onNavigateMine: () -> Unit = {},
+    onNavigateBillDetail: (Long) -> Unit = {},
     viewModel: MainViewModel = sharedMainViewModel(),
 ) {
     val monthState by viewModel.monthUiState.collectAsStateWithLifecycle()
@@ -99,10 +99,7 @@ fun CalendarScreen(
         monthSummaries.firstOrNull { it.date == selectedDate }
     }
 
-    // 点账单行先看只读详情（与账本页一致），编辑在详情里
-    var detailTx by remember { mutableStateOf<Transaction?>(null) }
-    // 编辑面板：与账本页同一套面板与回调
-    var editTx by remember { mutableStateOf<Transaction?>(null) }
+
     // ── 固定顶栏（浮层）：与其它三页一致的折叠横栏 ──
     val listState = rememberLazyListState()
     val topBarSurface = MaterialTheme.colorScheme.background
@@ -159,7 +156,7 @@ fun CalendarScreen(
                     today = today,
                     summary = daySummary,
                     ready = monthState.loaded,
-                    onBillClick = { detailTx = it },
+                    onBillClick = { onNavigateBillDetail(it.id) },
                 )
             }
         }
@@ -170,50 +167,36 @@ fun CalendarScreen(
             onMineClick = onNavigateMine,
             title = "日历",
             largeTitle = "日历",
-            endAction = { _, _ ->
-                IjiTextAction(
-                    text = "今天",
-                    onClick = {
-                        selectedDate = LocalDate.now()
-                        viewModel.backToThisMonth()
-                    },
-                    compact = true,
-                )
+            endAction = { backdropAlpha, shadowAlpha ->
+                // 已在今天不显示；浏览过去月用 JumpNext(«)、未来月用 JumpPrevious(»)，点击都回到今天。
+                // 按钮样式与顶栏「我的」按钮同款：44dp 液态玻璃圆钮，图标浅色主题下为黑色
+                val currentMonth = YearMonth.from(today)
+                val backToToday = {
+                    selectedDate = LocalDate.now()
+                    viewModel.backToThisMonth()
+                }
+                when {
+                    selectedMonth.isBefore(currentMonth) -> LiquidTopBarButton(
+                        onClick = backToToday,
+                        icon = IjiIcons.JumpNext,
+                        contentDescription = "回到今天",
+                        backdrop = topBarBackdrop,
+                        backdropAlpha = backdropAlpha,
+                        shadowAlpha = shadowAlpha,
+                    )
+                    selectedMonth.isAfter(currentMonth) -> LiquidTopBarButton(
+                        onClick = backToToday,
+                        icon = IjiIcons.JumpPrevious,
+                        contentDescription = "回到今天",
+                        backdrop = topBarBackdrop,
+                        backdropAlpha = backdropAlpha,
+                        shadowAlpha = shadowAlpha,
+                    )
+                }
             },
         )
     }
 
-    // 只读详情：点日期卡里的账单行先看这里
-    BillDetailDialog(
-        tx = detailTx,
-        onDismiss = { detailTx = null },
-        onEdit = {
-            detailTx = null
-            editTx = it
-        },
-    )
-
-    // 编辑账单面板：从详情里的「编辑」打开（与账本页同一个面板、同一套更新逻辑）
-    AddTransactionSheet(
-        show = editTx != null,
-        existing = editTx,
-        onDismiss = { editTx = null },
-        onConfirm = { draft ->
-            editTx?.let { tx ->
-                viewModel.updateTransaction(
-                    tx, draft.type, draft.categoryId, draft.amountCents, draft.note,
-                    draft.account, draft.tags, draft.date, draft.excludeFromStats,
-                    draft.excludeFromBudget, draft.reimburse, draft.discountCents, draft.attachments,
-                    draft.merchant, draft.counterparty, draft.counterpartyContact, draft.counterpartyOrg,
-                    draft.reimburseState, draft.reconciled,
-                    ledgerId = draft.ledgerId, transferToAccount = draft.transferToAccount,
-                    splits = draft.splits, refundOfId = draft.refundOfId,
-                    minuteOfDay = draft.minuteOfDay,
-                )
-            }
-            editTx = null
-        },
-    )
 }
 
 /** 选中日：日期标题 + 收/支/余胶囊 + 当天账单（空则给空态） */
@@ -239,16 +222,20 @@ private fun DayBillsCard(
             Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        if (date == today) "今天" else "${date.monthValue}月${date.dayOfMonth}日",
+                        // 星期紧跟日期放进括号（用户要求），不再作为独立副文案放右侧
+                        if (date == today) "今天（$weekday）" else "${date.monthValue}月${date.dayOfMonth}日（$weekday）",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.weight(1f),
                     )
-                    Text(
-                        if (bills.isEmpty()) weekday else "$weekday · ${bills.size} 笔",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary,
-                    )
+                    if (bills.isNotEmpty()) {
+                        Text(
+                            "${bills.size} 笔",
+                            style = MaterialTheme.typography.bodySmall,
+                            // 笔数是有效信息，用正文色而非副文案灰（用户要求）
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
                 }
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -275,9 +262,9 @@ private fun DayBillsCard(
                     Spacer(Modifier.height(10.dp))
                 }
             } else {
-                CalendarDivider()
+                CalendarDivider(billRow = true)
                 bills.forEachIndexed { index, tx ->
-                    if (index > 0) CalendarDivider()
+                    if (index > 0) CalendarDivider(billRow = true)
                     // subtitle 留空 = 交给 TransactionRow 自己渲染「时间 · 备注」+ 标签/优惠胶囊；
                     // 账户名改到金额下方（与账本页同款），点行进入编辑面板
                     Box(

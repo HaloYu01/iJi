@@ -903,8 +903,8 @@ private fun cropBitmapToOpaque(source: Bitmap): Bitmap {
     return Bitmap.createBitmap(source, minX, minY, croppedWidth, croppedHeight)
 }
 
-/** 致谢项目名的链接色（按视觉稿 #3175dd） */
-private val ThanksLinkColor = Color(0xFF3175DD)
+/** 致谢项目名的链接色：统一走主题主色 */
+private val ThanksLinkColor = MiuixPrimary
 
 /**
  * 致谢项目单项：左侧项目名、右侧作者，整行可点开仓库。

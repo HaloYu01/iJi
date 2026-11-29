@@ -58,4 +58,25 @@ object AutoAssetSource {
             .filterNot { it.match == mapping.match && it.platform == mapping.platform }
         saveMappings(context, existing + mapping)
     }
+
+    /**
+     * 账户改名后同步用户映射里的资产名。
+     *
+     * 按原始文本逐行重写第三段（资产名），不走 load/save 往返：
+     * saveMappings 会过滤 disabled 行，往返一次可能丢字段。
+     */
+    fun reassignAsset(context: Context, oldName: String, newName: String) {
+        if (oldName.isBlank() || oldName == newName) return
+        val raw = SettingsRepository.getString(context, KEY_MAPPINGS, "")
+        if (raw.isBlank()) return
+        val next = raw.split('\n').joinToString("\n") { line ->
+            val parts = line.split('|')
+            if (parts.size >= 3 && parts[2].trim() == oldName) {
+                (parts.take(2) + newName + parts.drop(3)).joinToString("|")
+            } else {
+                line
+            }
+        }
+        if (next != raw) SettingsRepository.setString(context, KEY_MAPPINGS, next)
+    }
 }

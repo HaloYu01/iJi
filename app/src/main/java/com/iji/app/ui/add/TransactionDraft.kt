@@ -32,8 +32,6 @@ data class TransactionDraft(
     val ledgerId: String,
     val transferToAccount: String,
     val splits: List<PaymentSplit>,
-    /** 退款溯源：本笔退款关联的原消费账单 id；0 = 无关联 */
-    val refundOfId: Long,
     // 对方资料：联系方式 / 单位（姓名复用 counterparty）
     val counterpartyContact: String,
     val counterpartyOrg: String,

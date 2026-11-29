@@ -4,9 +4,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.iji.app.CategoryStat
 import com.iji.app.MainViewModel
-import com.iji.app.MonthStat
 import com.iji.app.data.model.Transaction
+import com.iji.app.data.model.netCents
 import com.iji.app.data.model.TransactionType
+import com.iji.app.data.model.WeekStart
 import com.iji.app.data.repository.CategoryCatalog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -19,8 +20,6 @@ import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.Year
 import java.time.YearMonth
-import java.time.temporal.ChronoUnit
-import java.time.temporal.TemporalAdjusters
 
 /** 统计维度：周 / 月 / 年。切换后「当期」数据（收支概览、分类构成）同步换口径。 */
 enum class StatsDimension(val label: String) {
@@ -42,7 +41,7 @@ data class DateRange(val start: LocalDate, val end: LocalDate) {
  * 保证一屏之内所有卡片说的是同一个时间段。
  */
 data class PeriodStats(
-    /** 净支出：含退款（负数支出）抵扣，与首页/概览一致 */
+    /** 净支出：支出扣除挂在账单上的已退金额，与首页/概览一致 */
     val expenseCents: Long = 0L,
     val incomeCents: Long = 0L,
     /** 上一期支出（周→上周 / 月→上月 / 年→去年），仅用于环比，不做展示口径 */
@@ -53,7 +52,7 @@ data class PeriodStats(
     val byCategory: List<CategoryStat> = emptyList(),
     /** 同一份支出按**一级分类**归并；账单多用二级分类时，这里才看得出"餐饮一共花了多少" */
     val byParentCategory: List<CategoryStat> = emptyList(),
-    /** [byCategory] 的合计，环形图/占比的分母；与 [expenseCents] 的差额即退款抵扣 */
+    /** [byCategory] 的合计，环形图/占比的分母；与 [expenseCents] 同口径（已含退款净额） */
     val categoryExpenseCents: Long = 0L,
     val billCount: Int = 0,
     /** 支出笔数（不含收入/转账）：算笔均用 */
@@ -62,7 +61,7 @@ data class PeriodStats(
 )
 
 /**
- * 图表页专属 ViewModel：持有本屏局部 UI 状态（维度 / 趋势时间范围），
+ * 图表页专属 ViewModel：持有本屏局部 UI 状态（维度），
  * 共享数据（流水 / 趋势 / 日期导航）委托给 App 级 MainViewModel。
  *
  * 所有聚合都在 [Dispatchers.Default] 上做：区间过滤是 O(n)，不要在 UI 线程重扫。
@@ -77,31 +76,58 @@ class StatsViewModel(private val app: MainViewModel) : ViewModel() {
     val selectedMonth = app.selectedMonth
     val selectedYear = app.selectedYear
 
-    /** 趋势图的时间范围（月）；与上方「当期」口径相互独立，由用户显式选择 */
-    private val _trendRange = MutableStateFlow(TrendRange.LAST6)
-    val trendRange: StateFlow<TrendRange> = _trendRange
-    fun setTrendRange(range: TrendRange) { _trendRange.value = range }
+    /** 周起点（1=周一/6=周六/7=周日）：StatsScreen 按落盘设置推入，变化即重算当期 */
+    private val _weekStartDay = MutableStateFlow(WeekStart.MONDAY)
+    fun setWeekStartDay(day: Int) { _weekStartDay.value = day }
 
     /** 当前维度 + 日期导航下的当期统计（收支 / 分类 / 环比基数） */
+    // combine 的类型化重载最多收 5 个流，这里 6 个：内层先归并日期锚点
     val periodStats: StateFlow<PeriodStats> =
         combine(
-            app.transactions,
-            _dimension,
-            app.selectedMonth,
-            app.selectedWeek,
-            app.selectedYear,
-        ) { list, dimension, month, week, year ->
-            buildPeriod(list, dimension, month, week, year)
+            combine(
+                app.transactions,
+                _dimension,
+                app.selectedMonth,
+                app.selectedWeek,
+                app.selectedYear,
+            ) { list, dimension, month, week, year ->
+                PeriodInputs(list, dimension, month, week, year)
+            },
+            _weekStartDay,
+        ) { inputs, weekStartDay ->
+            buildPeriod(inputs.list, inputs.dimension, inputs.month, inputs.week, inputs.year, weekStartDay)
         }
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), PeriodStats())
 
-    /** 当前时间范围内的月度收支趋势（从旧到新），后台聚合 */
-    val trend: StateFlow<List<MonthStat>> = combine(app.transactions, _trendRange) { list, range ->
-        buildTrend(list, range)
-    }
-        .flowOn(Dispatchers.Default)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    /**
+     * 趋势与「当期」共用顶部时间选择器（维度 + 日期导航），卡内不再有独立范围：
+     * 年→12 个月柱，月→当月每日柱，周→本周 7 日柱（起点跟随周起点设置）。
+     */
+    val trend: StateFlow<List<TrendBucket>> =
+        combine(
+            combine(
+                app.transactions,
+                _dimension,
+                app.selectedMonth,
+                app.selectedWeek,
+                app.selectedYear,
+            ) { list, dimension, month, week, year ->
+                PeriodInputs(list, dimension, month, week, year)
+            },
+            _weekStartDay,
+        ) { inputs, weekStartDay ->
+            buildTrend(
+                list = inputs.list,
+                dimension = inputs.dimension,
+                week = inputs.week,
+                month = inputs.month,
+                year = inputs.year,
+                weekStartDay = weekStartDay,
+            )
+        }
+            .flowOn(Dispatchers.Default)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     fun prevWeek() = app.prevWeek()
     fun nextWeek() = app.nextWeek()
@@ -110,7 +136,7 @@ class StatsViewModel(private val app: MainViewModel) : ViewModel() {
     fun prevYear() = app.prevYear()
     fun nextYear() = app.nextYear()
 
-    /** 把三个日期锚点都拨回「现在」；维度与趋势范围保持不变（它们是用户的显式选择） */
+    /** 把三个日期锚点都拨回「现在」；维度保持不变（它是用户的显式选择） */
     fun backToCurrentPeriod() {
         app.backToThisWeek()
         app.backToThisMonth()
@@ -118,17 +144,26 @@ class StatsViewModel(private val app: MainViewModel) : ViewModel() {
     }
 }
 
-/** 当前维度对应的时间区间 */
+/** 内层 combine 的归并结果：周起点流放外层，合流数才够得着类型化重载 */
+private data class PeriodInputs(
+    val list: List<Transaction>,
+    val dimension: StatsDimension,
+    val month: YearMonth,
+    val week: LocalDate,
+    val year: Year,
+)
+
+/** 当前维度对应的时间区间（[weekStartDay]：1=周一/6=周六/7=周日，与日历页同一来源） */
 internal fun periodRange(
     dimension: StatsDimension,
     week: LocalDate,
     month: YearMonth,
     year: Year,
+    weekStartDay: Int = WeekStart.MONDAY,
 ): DateRange = when (dimension) {
     StatsDimension.WEEK -> {
-        // 周一为一周起点（与日历页一致）
-        val monday = week.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-        DateRange(monday, monday.plusDays(6))
+        val start = WeekStart.startOf(week, weekStartDay)
+        DateRange(start, start.plusDays(6))
     }
     StatsDimension.MONTH -> DateRange(month.atDay(1), month.atEndOfMonth())
     StatsDimension.YEAR -> DateRange(year.atDay(1), year.atMonth(12).atEndOfMonth())
@@ -150,8 +185,9 @@ private fun buildPeriod(
     month: YearMonth,
     week: LocalDate,
     year: Year,
+    weekStartDay: Int,
 ): PeriodStats {
-    val range = periodRange(dimension, week, month, year)
+    val range = periodRange(dimension, week, month, year, weekStartDay)
     val previous = previousRange(range, dimension)
 
     // 单遍扫描：当期与上一期互斥判断，避免对同一份流水反复 filter/sum
@@ -171,16 +207,17 @@ private fun buildPeriod(
         if (tx.excludeFromStats) return@forEach
         when (tx.type) {
             TransactionType.EXPENSE -> if (inCurrent) {
-                expenseCents += tx.amountCents
-                byCategory[tx.categoryId] = (byCategory[tx.categoryId] ?: 0L) + tx.amountCents
+                // 净额：退款直接挂在账单上（refundedCents），全额退的账单不再计支出
+                expenseCents += tx.netCents
+                byCategory[tx.categoryId] = (byCategory[tx.categoryId] ?: 0L) + tx.netCents
                 // 二级分类归并到它的一级分类；找不到父级（自定义/已删除）就按自己算
                 val parentId = runCatching { CategoryCatalog.of(tx.categoryId).parentId }
                     .getOrNull() ?: tx.categoryId
-                byParent[parentId] = (byParent[parentId] ?: 0L) + tx.amountCents
+                byParent[parentId] = (byParent[parentId] ?: 0L) + tx.netCents
                 billCount++
                 expenseCount++
             } else {
-                prevExpenseCents += tx.amountCents
+                prevExpenseCents += tx.netCents
             }
             TransactionType.INCOME -> if (inCurrent) {
                 incomeCents += tx.amountCents
@@ -214,48 +251,70 @@ private fun buildPeriod(
     )
 }
 
-/** 趋势时间范围选项 */
-enum class TrendRange(val label: String) {
-    LAST6("近6月"),
-    LAST12("近12月"),
-    YEAR("今年"),
-    ALL("全部"),
+/** 趋势桶：顶部时间选择器所选周期内的最小粒度（年→月，月 / 周→日），从旧到新 */
+data class TrendBucket(
+    /** 轴上的短标签：1月 / 5日 / 周一 */
+    val label: String,
+    /** 浮窗里的完整时间描述：2026年11月 / 11月9日 / 11月18日 周三 */
+    val detail: String,
+    val expenseCents: Long,
+    val incomeCents: Long,
+)
+
+private fun weekdayLabel(day: DayOfWeek): String = when (day) {
+    DayOfWeek.MONDAY -> "周一"
+    DayOfWeek.TUESDAY -> "周二"
+    DayOfWeek.WEDNESDAY -> "周三"
+    DayOfWeek.THURSDAY -> "周四"
+    DayOfWeek.FRIDAY -> "周五"
+    DayOfWeek.SATURDAY -> "周六"
+    DayOfWeek.SUNDAY -> "周日"
 }
 
-/** 按范围生成从旧到新的月度趋势（支出 / 收入，单位分） */
-private fun buildTrend(list: List<Transaction>, range: TrendRange): List<MonthStat> {
-    val now = YearMonth.now()
-    val months: List<YearMonth> = when (range) {
-        TrendRange.LAST6 -> (5L downTo 0L).map { now.minusMonths(it) }
-        TrendRange.LAST12 -> (11L downTo 0L).map { now.minusMonths(it) }
-        TrendRange.YEAR -> (now.monthValue - 1 downTo 0).map { now.withMonth(it + 1) }
-        TrendRange.ALL -> {
-            val min = list.minOfOrNull { YearMonth.from(it.date) } ?: now
-            val span = ChronoUnit.MONTHS.between(min, now).coerceAtLeast(0L)
-            (0L..span).map { min.plusMonths(it) }
-        }
+/**
+ * 生成当前周期的趋势桶（从旧到新）：年→每月一桶，月 / 周→每日一桶。
+ * 单次分桶 O(N)；口径与收支概览/分类一致：剔除「不计入收支」、不含转账。
+ */
+private fun buildTrend(
+    list: List<Transaction>,
+    dimension: StatsDimension,
+    week: LocalDate,
+    month: YearMonth,
+    year: Year,
+    weekStartDay: Int,
+): List<TrendBucket> {
+    val range = periodRange(dimension, week, month, year, weekStartDay)
+    val count = when (dimension) {
+        StatsDimension.WEEK -> 7
+        StatsDimension.MONTH -> range.start.lengthOfMonth()
+        StatsDimension.YEAR -> 12
     }
-    // 单次分桶：O(N)。旧实现是「每个月都全表扫一遍」= O(月数 × N)，
-    // 选「全部」时月数可达几十，数据量一大就会在切换范围时卡顿。
-    // 口径与收支概览/分类一致：剔除「不计入收支」，否则同页会出现两个"10 月支出"。
-    val expenseByMonth = HashMap<YearMonth, Long>()
-    val incomeByMonth = HashMap<YearMonth, Long>()
+    val expense = LongArray(count)
+    val income = LongArray(count)
     list.forEach { tx ->
-        if (tx.excludeFromStats) return@forEach
-        val month = YearMonth.from(tx.date)
+        if (tx.excludeFromStats || tx.date !in range) return@forEach
+        val index = when (dimension) {
+            StatsDimension.WEEK -> (tx.date.toEpochDay() - range.start.toEpochDay()).toInt()
+            StatsDimension.MONTH -> tx.date.dayOfMonth - 1
+            StatsDimension.YEAR -> tx.date.monthValue - 1
+        }
         when (tx.type) {
-            TransactionType.EXPENSE ->
-                expenseByMonth[month] = (expenseByMonth[month] ?: 0L) + tx.amountCents
-            TransactionType.INCOME ->
-                incomeByMonth[month] = (incomeByMonth[month] ?: 0L) + tx.amountCents
+            TransactionType.EXPENSE -> expense[index] += tx.amountCents
+            TransactionType.INCOME -> income[index] += tx.amountCents
             TransactionType.TRANSFER -> Unit
         }
     }
-    return months.map { month ->
-        MonthStat(
-            month = month,
-            expenseCents = expenseByMonth[month] ?: 0L,
-            incomeCents = incomeByMonth[month] ?: 0L,
-        )
+    return (0 until count).map { i ->
+        val (label, detail) = when (dimension) {
+            StatsDimension.WEEK -> {
+                val date = range.start.plusDays(i.toLong())
+                weekdayLabel(date.dayOfWeek) to "${date.monthValue}月${date.dayOfMonth}日 ${weekdayLabel(date.dayOfWeek)}"
+            }
+            StatsDimension.MONTH ->
+                "${i + 1}日" to "${range.start.monthValue}月${i + 1}日"
+            StatsDimension.YEAR ->
+                "${i + 1}月" to "${year.value}年${i + 1}月"
+        }
+        TrendBucket(label, detail, expense[i], income[i])
     }
 }

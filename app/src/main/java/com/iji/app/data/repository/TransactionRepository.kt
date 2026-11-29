@@ -5,6 +5,7 @@ import com.iji.app.data.db.TransactionDao
 import com.iji.app.data.db.TransactionEntity
 import com.iji.app.data.model.Category
 import com.iji.app.data.model.PaymentSplit
+import com.iji.app.data.model.RecordSource
 import com.iji.app.data.model.ReimburseState
 import com.iji.app.data.model.Transaction
 import com.iji.app.data.model.TransactionType
@@ -470,8 +471,11 @@ private fun Transaction.toEntity() = TransactionEntity(
     counterpartyContact = counterpartyContact,
     counterpartyOrg = counterpartyOrg,
     splits = encodeSplits(splits),
+    refundedCents = refundedCents,
     refundOfId = refundOfId,
     minuteOfDay = minuteOfDay,
+    recordSource = recordSource.name,
+    relatedIds = relatedIds.joinToString(","),
 )
 
 /** 拆分明细 → JSON（空列表存空串，省掉无意义的一对空括号） */
@@ -527,6 +531,13 @@ private fun TransactionEntity.toModel() = Transaction(
     counterpartyContact = counterpartyContact,
     counterpartyOrg = counterpartyOrg,
     splits = decodeSplits(splits),
+    refundedCents = refundedCents,
     refundOfId = refundOfId,
     minuteOfDay = minuteOfDay,
+    recordSource = runCatching { RecordSource.valueOf(recordSource) }.getOrDefault(RecordSource.MANUAL),
+    relatedIds = if (relatedIds.isBlank()) {
+        emptyList()
+    } else {
+        relatedIds.split(",").mapNotNull { it.trim().toLongOrNull() }.filter { it != 0L }
+    },
 )

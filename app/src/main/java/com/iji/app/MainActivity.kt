@@ -18,6 +18,9 @@ import androidx.lifecycle.lifecycleScope
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import androidx.navigationevent.compose.rememberNavigationEventDispatcherOwner
+import com.iji.app.accessibility.AutoBookkeepingPrefs
+import com.iji.app.accessibility.CapturePreferences
+import com.iji.app.accessibility.PaymentAccessibilityStatus
 import com.iji.app.ai.TempImages
 import com.iji.app.budget.NotificationHelper
 import com.iji.app.ui.IjiApp
@@ -80,6 +83,22 @@ class MainActivity : ComponentActivity() {
         // 个人资料（头像 / 昵称）也要冷启动即读：顶栏「我的」入口在首页直接显示头像，
         // 不能等用户进过「我的」页（MineScreen 才 ensureInit）才生效
         com.iji.app.ui.mine.ProfileState.ensureInit(this)
+        // 无障碍被系统关掉后给一次明确交代；读偏好放 IO，避免主线程 runBlocking 首次加载 DataStore
+        lifecycleScope.launch(Dispatchers.IO) {
+            val needAlert = AutoBookkeepingPrefs.a11yAlertEnabled(this@MainActivity) &&
+                AutoBookkeepingPrefs.masterEnabled(this@MainActivity) &&
+                CapturePreferences.workflow(this@MainActivity) == CapturePreferences.WORKFLOW_AUTO &&
+                !PaymentAccessibilityStatus.isEnabled(this@MainActivity)
+            if (needAlert) {
+                withContext(Dispatchers.Main) {
+                    android.widget.Toast.makeText(
+                        this@MainActivity,
+                        "无障碍服务已关闭，自动记账已暂停；可在「权限与运行保障」里恢复",
+                        android.widget.Toast.LENGTH_LONG,
+                    ).show()
+                }
+            }
+        }
 
         setContent {
             // Miuix 弹层（OverlayDialog / OverlayBottomSheet）内部 NavigationBackHandler 需要

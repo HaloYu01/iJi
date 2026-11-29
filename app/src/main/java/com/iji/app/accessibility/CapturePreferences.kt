@@ -1,6 +1,7 @@
 package com.iji.app.accessibility
 
 import android.content.Context
+import com.google.android.accessibility.selecttospeak.SelectToSpeakService
 import com.iji.app.capture.ForegroundAppResolver
 import com.iji.app.data.repository.SettingsRepository
 
@@ -9,7 +10,7 @@ import com.iji.app.data.repository.SettingsRepository
  *
  * 两种真实能力：
  * - [MODE_SHIZUKU]：借 Shizuku 的 shell 身份 `screencap`，随时可截、无需无障碍；
- * - [MODE_A11Y]：无障碍服务截屏（`PaymentNotifyAccessibilityService.capture()`），
+ * - [MODE_A11Y]：无障碍服务截屏（`SelectToSpeakService.capture()`），
  *   需要该服务已连接（也就是用户开了「支付通知自动记账」那个无障碍服务）。
  *
  * [MODE_AUTO] 不猜：运行时优先 Shizuku，不可用才落到无障碍。两者都不可用时返回 null，
@@ -33,9 +34,14 @@ object CapturePreferences {
     const val OVERLAY_ISLAND = "overlay_island"
 
     const val KEY_OVERLAY_STYLE = "screen_capture_overlay_style"
+    /** 全自动 / 半自动各存一份；旧键只作为升级初值，不再被两套共同改写 */
+    private const val KEY_OVERLAY_STYLE_AUTO = "screen_capture_overlay_style_auto"
+    private const val KEY_OVERLAY_STYLE_SEMI = "screen_capture_overlay_style_semi"
 
     /** 用户是否要用悬浮窗确认；与系统权限解耦，授予权限后依然可以关掉 */
     const val KEY_OVERLAY_CONFIRM = "screen_capture_overlay_confirm"
+    private const val KEY_OVERLAY_CONFIRM_AUTO = "screen_capture_overlay_confirm_auto"
+    private const val KEY_OVERLAY_CONFIRM_SEMI = "screen_capture_overlay_confirm_semi"
     /** 识屏倒计时（秒）：给用户留出切到账单页的时间 */
     const val KEY_CAPTURE_DELAY = "screen_capture_delay_seconds"
 
@@ -93,6 +99,25 @@ object CapturePreferences {
     fun overlayStyle(context: Context): String =
         SettingsRepository.getString(context, KEY_OVERLAY_STYLE, OVERLAY_COMPACT)
 
+    /**
+     * 按 workflow 读样式：首次读取回落到旧全局键，升级后两套初值一致，之后互不影响。
+     *
+     * @param auto true = 全自动（节点识别），false = 半自动（截屏识屏）
+     */
+    fun overlayStyle(context: Context, auto: Boolean): String = SettingsRepository.getString(
+        context,
+        if (auto) KEY_OVERLAY_STYLE_AUTO else KEY_OVERLAY_STYLE_SEMI,
+        overlayStyle(context),
+    )
+
+    fun setOverlayStyle(context: Context, auto: Boolean, style: String) {
+        SettingsRepository.setString(
+            context,
+            if (auto) KEY_OVERLAY_STYLE_AUTO else KEY_OVERLAY_STYLE_SEMI,
+            style,
+        )
+    }
+
     fun setOverlayStyle(context: Context, style: String) {
         SettingsRepository.setString(context, KEY_OVERLAY_STYLE, style)
     }
@@ -100,6 +125,22 @@ object CapturePreferences {
     /** 默认 true：保持旧行为（有系统权限就弹悬浮窗）；用户可在应用内单独关掉 */
     fun overlayConfirmEnabled(context: Context): Boolean =
         SettingsRepository.getBoolean(context, KEY_OVERLAY_CONFIRM, true)
+
+    /** 按 workflow 读确认开关，未单独设置过则继承旧全局值 */
+    fun overlayConfirmEnabled(context: Context, auto: Boolean): Boolean =
+        SettingsRepository.getBoolean(
+            context,
+            if (auto) KEY_OVERLAY_CONFIRM_AUTO else KEY_OVERLAY_CONFIRM_SEMI,
+            overlayConfirmEnabled(context),
+        )
+
+    fun setOverlayConfirmEnabled(context: Context, auto: Boolean, enabled: Boolean) {
+        SettingsRepository.setBoolean(
+            context,
+            if (auto) KEY_OVERLAY_CONFIRM_AUTO else KEY_OVERLAY_CONFIRM_SEMI,
+            enabled,
+        )
+    }
 
     fun setOverlayConfirmEnabled(context: Context, enabled: Boolean) {
         SettingsRepository.setBoolean(context, KEY_OVERLAY_CONFIRM, enabled)
@@ -144,6 +185,6 @@ object CapturePreferences {
         mode = mode(context),
         shizukuReady = com.iji.app.shizuku.ShizukuBridge.state(context) ==
             com.iji.app.shizuku.ShizukuState.READY,
-        a11yConnected = PaymentNotifyAccessibilityService.isConnected(),
+        a11yConnected = SelectToSpeakService.isConnected(),
     )
 }

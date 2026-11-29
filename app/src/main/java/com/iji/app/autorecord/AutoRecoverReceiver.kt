@@ -34,6 +34,7 @@ class AutoRecoverReceiver : BroadcastReceiver() {
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
                 if (PaymentAccessibilityStatus.isRunning(app)) {
+                    AutoKeepAlive.schedule(app)
                     AutoRecordStatusService.refresh(app)
                     return@launch
                 }
@@ -47,7 +48,9 @@ class AutoRecoverReceiver : BroadcastReceiver() {
                     else -> false
                 }
                 if (ok) {
-                    // 已经连上：通知刷回「运行中」，服务也在跑就顺带刷新
+                    // 已经连上：通知刷回「运行中」，服务也在跑就顺带刷新；
+                    // 手动恢复一次等于确认用户要它跑，顺手把定时巡检排上
+                    AutoKeepAlive.schedule(app)
                     AutoRecordStatusService.refresh(app)
                 } else {
                     // 没能力写回：把用户送到能开的地方，不留下「点了没反应」

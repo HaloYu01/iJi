@@ -27,6 +27,7 @@ import coil3.decode.DataSource
 import coil3.fetch.Fetcher
 import coil3.fetch.FetchResult
 import coil3.fetch.ImageFetchResult
+import coil3.request.ImageRequest
 import coil3.request.Options
 import com.iji.app.data.repository.CategoryIconStore
 
@@ -123,6 +124,20 @@ private fun resolveCategoryPath(context: Context, name: String, categoryId: Stri
     }
     val found = candidates.distinct().firstOrNull { it in set }
     return found?.let { "icons/category/$it.png" }
+}
+
+/**
+ * 预取分类图标进 Coil 内存缓存。
+ * 分段切换会整树重建宫格，SubcomposeAsyncImage 逐个弹「占位 → 图标」像刷新；
+ * 切换前暖进缓存，过渡时全部命中、零占位。
+ */
+fun preloadCategoryIcon(context: Context, name: String, categoryId: String? = null) {
+    val path = resolveCategoryPath(context, name, categoryId) ?: return
+    iconImageLoader(context).enqueue(
+        ImageRequest.Builder(context.applicationContext)
+            .data(AssetIconPath(path))
+            .build(),
+    )
 }
 
 /**

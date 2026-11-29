@@ -45,6 +45,7 @@ import com.iji.app.data.model.Transaction
 import com.iji.app.data.repository.CategoryCatalog
 import com.iji.app.ui.components.CategoryIconImage
 import com.iji.app.ui.components.ContentState
+import com.iji.app.ui.components.IjiSegmentedArrival
 import com.iji.app.ui.components.IjiSegmentedRow
 import com.iji.app.ui.components.IjiTextAction
 import com.iji.app.ui.components.StateView
@@ -102,20 +103,34 @@ fun BorrowLendScreen(
 
     Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         SubPageTopBar(title = "借贷记录", onBack = onBack)
+        // 切换器移出滚动区：到达动画只作用于下方记录列表，分段控件本身不跟着滑
+        DirectionSwitch(
+            direction = direction,
+            onChange = { direction = it },
+            modifier = Modifier.padding(
+                start = LocalDimens.current.screenPadding,
+                end = LocalDimens.current.screenPadding,
+                top = 4.dp,
+            ),
+        )
+        // 借入 / 借出两组记录随分段切换做「到达动画」：orders 由 direction 派生，
+        // 切段瞬间旧数据已不在，旧内容即逝、新内容按方向滑入淡入
+        IjiSegmentedArrival(
+            options = BorrowDirection.entries.toList(),
+            selected = direction,
+            modifier = Modifier.fillMaxSize(),
+        ) {
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(
                 start = LocalDimens.current.screenPadding,
                 end = LocalDimens.current.screenPadding,
-                top = 4.dp,
+                top = 10.dp,
                 bottom = 32.dp,
             ),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            item(key = "direction-switch") {
-                DirectionSwitch(direction = direction, onChange = { direction = it })
-            }
             when {
                 transactions == null -> item(key = "loading") {
                     StateView(ContentState.Loading("加载中"))
@@ -174,6 +189,7 @@ fun BorrowLendScreen(
                 }
             }
         }
+        }
     }
 }
 
@@ -182,12 +198,14 @@ fun BorrowLendScreen(
 private fun DirectionSwitch(
     direction: BorrowDirection,
     onChange: (BorrowDirection) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     IjiSegmentedRow(
         options = BorrowDirection.entries.toList(),
         selected = direction,
         onSelect = onChange,
         label = { it.label },
+        modifier = modifier,
     )
 }
 

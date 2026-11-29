@@ -41,6 +41,7 @@ import com.iji.app.ui.effects.edgelight.edgeLight
 import com.iji.app.ui.effects.edgelight.rememberDefaultEdgeLight
 import com.iji.app.ui.effects.glass.InteractiveHighlight
 import com.iji.app.ui.theme.minTouchTarget
+import com.iji.app.ui.util.AppMaterialSettings
 import com.iji.app.ui.util.isAppDarkTheme
 import coil3.compose.SubcomposeAsyncImage
 import coil3.compose.SubcomposeAsyncImageContent
@@ -110,7 +111,7 @@ fun LiquidTopBarButton(
     enabled: Boolean = true,
     /**
      * 头像 URI（「我的」入口）：非空时内容层改为**圆形头像**（替代图标）。
-     * 尺寸随 [backdropAlpha] 联动：回顶玻璃未显时为小版（≈26dp，比图标稍大），
+     * 尺寸随 [backdropAlpha] 联动：回顶玻璃未显时为小版（≈26dp），
      * 上滑玻璃显现时逐渐放大至接近充满圆钮（留 3dp 玻璃边），见 [CircularAvatar]；
      * 加载中 / 失败回退到原图标，与未设置头像时一致，保证不破版。
      */
@@ -159,8 +160,8 @@ fun LiquidTopBarButton(
     val isLightTheme = !isAppDarkTheme()
 
     // 材质染色：低不透明度让折射透出来，深浅各一档（与底栏加号圆钮同思路）
-    val containerColor = if (isLightTheme) Color(0xFFFAFAFA).copy(alpha = 0.55f)
-    else Color(0xFF242424).copy(alpha = 0.60f)
+    val containerColor = if (isLightTheme) AppMaterialSettings.GlassSurfaceLight.copy(alpha = 0.55f)
+    else AppMaterialSettings.GlassSurfaceDark.copy(alpha = 0.60f)
     val shadowColor = if (isLightTheme) Color(0x12000000) else Color(0x20000000)
 
     // 环形模糊阴影：BlurMaskFilter 半径随 shadowAlpha 展开，Paint 复用避免每帧分配

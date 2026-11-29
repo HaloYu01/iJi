@@ -24,8 +24,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,11 +39,16 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iji.app.DaySummary
+import com.iji.app.data.model.WeekStart
+import com.iji.app.data.repository.SettingsRepository
 import com.iji.app.ui.components.formatMoney
 import com.iji.app.ui.components.ijiIconFocusRing
 import com.iji.app.ui.theme.ExpenseAmount
@@ -55,7 +62,6 @@ import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.ChevronBackward
 import top.yukonga.miuix.kmp.icon.extended.ChevronForward
-import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.TextStyle
@@ -64,7 +70,13 @@ import java.util.Locale
 
 /** 固定 6 行：每月行数不同，跟随内容变高会让卡片在横滑时上下跳 */
 private const val CALENDAR_ROWS = 6
-private val CELL_HEIGHT = 46.dp
+
+/**
+ * 格高用 sp：App 内字体缩放最高 1.5×，固定 dp 会把日号下的金额行裁掉一半。
+ * CJK 字体带 includeFontPadding 的自然行高 ~1.3em（MiSans）/ 1.45em（Noto），
+ * 54 = 三行实测 ~44sp + 上下各 ~4dp；再大会像 60sp 那版一样底部明显发空。
+ */
+private val CELL_HEIGHT = 54.sp
 private val WEEK_LABELS = listOf("一", "二", "三", "四", "五", "六", "日")
 
 /** 可横滑 ±50 年；不用 Int.MAX_VALUE，避免页码换算时的边界坑 */
@@ -102,12 +114,19 @@ internal fun CalendarCard(
     // 手势 collect 里要读到最新月份，否则往回滑时会拿旧值比较
     val currentMonth by rememberUpdatedState(month)
     val summaryByDate = remember(summaries) { summaries.associateBy { it.date } }
+    // 周开始日（1=周一/6=周六/7=周日）：表头与网格都跟着它对齐
+    val weekStart = SettingsRepository.getWeekStartDay(LocalContext.current)
 
-    // 手势翻页 → 停稳后才写回 ViewModel，避免滑动过程中一帧一次切换
+    // 手势翻页 → 停稳后才写回 ViewModel，避免滑动过程中一帧一次切换。
+    // 记下是手势推出去的月：快速连滑时旧 month 会迟到，外部跳月逻辑不能拿它反向拽 Pager。
+    var selfPushedMonth by remember { mutableStateOf<YearMonth?>(null) }
     LaunchedEffect(pagerState) {
         snapshotFlow { pagerState.settledPage }.collect { page ->
             val target = monthOfPage(base, page)
-            if (target != currentMonth) onMonthChange(target)
+            if (target != currentMonth) {
+                selfPushedMonth = target
+                onMonthChange(target)
+            }
         }
     }
     // 外部改月（点「今天」/ 点相邻月日期 / 首页切月）→ 让 Pager 跟上。
@@ -115,8 +134,10 @@ internal fun CalendarCard(
     // 事件再来重试（month 值没变，LaunchedEffect 不会重跑），Pager 与 ViewModel 会永久错位
     // —— 表现为日历停在 9 月、账本却显示 10 月（已踩）。scrollToPage 自身会打断旧动画。
     LaunchedEffect(month) {
-        val target = pageOfMonth(base, month)
-        if (pagerState.currentPage != target) pagerState.scrollToPage(target)
+        if (month != selfPushedMonth) {
+            val target = pageOfMonth(base, month)
+            if (pagerState.currentPage != target) pagerState.scrollToPage(target)
+        }
     }
 
     // 标题跟着手指走：读 currentPage（滑过一格的中线就换），而不是等 settle。
@@ -124,6 +145,8 @@ internal fun CalendarCard(
     val shownMonth = monthOfPage(base, pagerState.currentPage)
     val monthIncome = summaries.sumOf { it.incomeCents }
     val monthExpense = summaries.sumOf { it.expenseCents }
+    // sp 格高换算成 dp：LocalDensity 带着主题根的 fontScale 覆盖，跟随全局字体缩放
+    val cellHeight = with(LocalDensity.current) { CELL_HEIGHT.toDp() }
 
     Card(
         modifier = modifier.fillMaxWidth(),
@@ -143,12 +166,12 @@ internal fun CalendarCard(
                 NavArrow(isBack = false) { onMonthChange(shownMonth.plusMonths(1)) }
             }
             Spacer(Modifier.height(2.dp))
-            WeekHeader()
+            WeekHeader(weekStart)
             HorizontalPager(
                 state = pagerState,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(CELL_HEIGHT * CALENDAR_ROWS),
+                    .height(cellHeight * CALENDAR_ROWS),
                 // 预组合左右各一页：只靠手势触发首次组合的话，快速滑动第一帧会掉
                 beyondViewportPageCount = 1,
             ) { page ->
@@ -157,6 +180,8 @@ internal fun CalendarCard(
                     summaryByDate = summaryByDate,
                     selectedDate = selectedDate,
                     today = today,
+                    weekStart = weekStart,
+                    cellHeight = cellHeight,
                     onSelectDate = onSelectDate,
                     onMonthChange = onMonthChange,
                 )
@@ -223,9 +248,9 @@ private fun NavArrow(isBack: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-private fun WeekHeader() {
+private fun WeekHeader(startDay: Int) {
     Row(Modifier.fillMaxWidth()) {
-        WEEK_LABELS.forEach { label ->
+        WeekStart.rotateLabels(WEEK_LABELS, startDay).forEach { label ->
             Text(
                 label,
                 modifier = Modifier
@@ -246,13 +271,13 @@ private fun MonthGrid(
     summaryByDate: Map<LocalDate, DaySummary>,
     selectedDate: LocalDate,
     today: LocalDate,
+    weekStart: Int,
+    cellHeight: Dp,
     onSelectDate: (LocalDate) -> Unit,
     onMonthChange: (YearMonth) -> Unit,
 ) {
-    val firstOfMonth = month.atDay(1)
-    // 周一为一周起点
-    val leading = (firstOfMonth.dayOfWeek.value - DayOfWeek.MONDAY.value + 7) % 7
-    val gridStart = firstOfMonth.minusDays(leading.toLong())
+    // 网格起点跟随「周开始日」设置，与星期表头同一列位
+    val gridStart = WeekStart.startOf(month.atDay(1), weekStart)
 
     Column(Modifier.fillMaxSize()) {
         for (row in 0 until CALENDAR_ROWS) {
@@ -266,6 +291,7 @@ private fun MonthGrid(
                         inMonth = inMonth,
                         isSelected = date == selectedDate,
                         isToday = date == today,
+                        cellHeight = cellHeight,
                         onClick = {
                             onSelectDate(date)
                             if (!inMonth) onMonthChange(YearMonth.from(date))
@@ -285,6 +311,7 @@ private fun DayCell(
     inMonth: Boolean,
     isSelected: Boolean,
     isToday: Boolean,
+    cellHeight: Dp,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -318,7 +345,7 @@ private fun DayCell(
 
     Box(
         modifier = modifier
-            .height(CELL_HEIGHT)
+            .height(cellHeight)
             .padding(1.dp)
             .clip(shape)
             .then(
@@ -338,11 +365,17 @@ private fun DayCell(
                 // 选中态已经写进 description 里了
                 onClick(label = "查看当天账单") { onClick(); true }
             },
-        contentAlignment = Alignment.Center,
+        // 顶对齐而非居中：有无金额/农历行的格子内容行数不同，居中会让日号忽高忽低
+        contentAlignment = Alignment.TopCenter,
     ) {
         // 子项统一 fillMaxWidth + 居中：只靠 Column 的 horizontalAlignment 时，
         // 金额宽度与日号不同会看着左右偏，这样才是严格的同一条中线
-        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(top = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
             Text(
                 "${date.dayOfMonth}",
                 modifier = Modifier.fillMaxWidth(),
@@ -355,20 +388,32 @@ private fun DayCell(
             val amountColor = if (isSelected) Color.White.copy(alpha = 0.92f) else null
             if (expense > 0) {
                 // 全局约定：消费红色（选中态保持白色，保证与选中底色对比）
-                CellAmount(prefix = "支", cents = expense, color = amountColor ?: ExpenseAmount)
+                CellAmount(prefix = "-", cents = expense, color = amountColor ?: ExpenseAmount)
             }
             if (income > 0) {
-                CellAmount(prefix = "收", cents = income, color = amountColor ?: IncomeGreen)
+                CellAmount(prefix = "+", cents = income, color = amountColor ?: IncomeGreen)
+            }
+            if (expense <= 0 && income <= 0) {
+                Text(
+                    LunarLabels.subLabel(date),
+                    modifier = Modifier.fillMaxWidth(),
+                    textAlign = TextAlign.Center,
+                    fontSize = 9.sp,
+                    lineHeight = 10.sp,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Clip,
+                    color = if (isSelected) Color.White.copy(alpha = 0.80f)
+                    else TextSecondary.copy(alpha = if (inMonth) 1f else 0.55f),
+                )
             }
         }
     }
 }
 
 /**
- * 格子里的金额行：带「支 / 收」单字前缀。
- *
- * 只有颜色和正负号时，两行数字叠在日期下很难分辨谁是谁；加一个字成本最低、
- * 也不依赖颜色（色盲可读）。9sp 下「支12.5」约 27dp，44dp 宽的格子放得下。
+ * 格子里的金额行：+/- 前缀与红绿颜色双编码收支，色盲也能读。
+ * SemiBold 10sp：与 14sp 日期行对比要够，但两行金额加日号不能超过 46dp 格高。
  */
 @Composable
 private fun CellAmount(prefix: String, cents: Long, color: Color) {
@@ -376,19 +421,23 @@ private fun CellAmount(prefix: String, cents: Long, color: Color) {
         "$prefix${formatShortMoney(cents)}",
         modifier = Modifier.fillMaxWidth(),
         textAlign = TextAlign.Center,
-        fontSize = 9.sp,
-        lineHeight = 10.sp,
+        fontSize = 10.sp,
+        lineHeight = 11.sp,
         maxLines = 1,
         softWrap = false,
         overflow = TextOverflow.Clip,
+        fontWeight = FontWeight.SemiBold,
         color = color,
     )
 }
 
-/** 卡内的 0.5dp 分隔线：日历卡底部、日期卡表头、账单行之间共用一套参数 */
+/** 卡内的 0.5dp 分隔线：日历卡底部、日期卡表头、账单行之间共用一套参数。
+ *  [billRow] = true 时是账单行间线：从文字起点起画（14 卡内边距 + 40 图标 + 12 间距），
+ *  左侧图标区留白——通栏线在密集列表里显得廉价，半截线保留行界又更轻。 */
 @Composable
-internal fun CalendarDivider() {
+internal fun CalendarDivider(billRow: Boolean = false) {
     HorizontalDivider(
+        modifier = if (billRow) Modifier.padding(start = 66.dp) else Modifier,
         thickness = 0.5.dp,
         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f),
     )
