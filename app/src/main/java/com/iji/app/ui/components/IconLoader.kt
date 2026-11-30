@@ -302,6 +302,7 @@ private fun IconInitial(name: String, tint: Color, size: Dp) {
         fontWeight = FontWeight.SemiBold,
         maxLines = 1,
         textAlign = TextAlign.Center,
+        style = glyphBadgeStyle(),
     )
 }
 
@@ -309,6 +310,9 @@ private fun IconInitial(name: String, tint: Color, size: Dp) {
  * 资产图标组件：加载彩色 logo PNG 直接显示（无需底色）。
  * 由 Coil 异步加载；无匹配图标或加载失败时回退到自绘品牌徽章（AccountIcon），
  * 保证旧账户（wechat/alipay 等）不破版。
+ *
+ * [iconKey] 传账户**名**也行：账单行 / 记一笔 / 模板只有名字，这里先经 [AccountIconKeys]
+ * 换成账户真实的 iconKey，再去找素材——否则改名或「名字≠图标名」的账户会退化成灰底首字。
  */
 @Composable
 fun AccountIconImage(
@@ -317,9 +321,10 @@ fun AccountIconImage(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val path = remember(context, iconKey) { resolveAccountPath(context, iconKey) }
+    val resolved = AccountIconKeys.iconKeyOf(iconKey)
+    val path = remember(context, resolved) { resolveAccountPath(context, resolved) }
     if (path == null) {
-        AccountIcon(iconKey = iconKey, size = size, modifier = modifier)
+        AccountIcon(iconKey = resolved, size = size, modifier = modifier)
         return
     }
     SubcomposeAsyncImage(
@@ -329,7 +334,7 @@ fun AccountIconImage(
         modifier = modifier
             .size(size)
             .clip(CircleShape),
-        error = { AccountIcon(iconKey = iconKey, size = size, modifier = modifier) },
+        error = { AccountIcon(iconKey = resolved, size = size, modifier = modifier) },
     )
 }
 

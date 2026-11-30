@@ -331,15 +331,15 @@ fun PreferencesScreen(
             }
 
             IjiSettingsSection("动效与手感") {
-                IjiSettingsRow("降低动态效果", subtitle = "关掉液态玻璃的模糊，滚动与切页更稳") {
+                IjiSettingsRow("降低动态效果") {
                     IjiSettingSwitch(PerfState.reducedEffects) { PerfState.setReducedEffects(context, it) }
                 }
                 IjiSettingsDivider()
-                IjiSettingsRow("预测性返回动画", subtitle = "返回手势跟手预览") {
+                IjiSettingsRow("预测性返回动画") {
                     IjiSettingSwitch(PredictiveBackSettings.enabled) { PredictiveBackSettings.setEnabled(context, it) }
                 }
                 IjiSettingsDivider()
-                IjiSettingsRow("触感反馈", subtitle = "操作与选择时的轻微震动") {
+                IjiSettingsRow("触感反馈") {
                     IjiSettingSwitch(HapticsState.enabled) { HapticsState.setEnabled(context, it) }
                 }
             }

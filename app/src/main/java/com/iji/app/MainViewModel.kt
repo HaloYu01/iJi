@@ -45,6 +45,7 @@ import com.iji.app.data.repository.TemplateRepository
 import com.iji.app.data.repository.TransactionRepository
 import com.iji.app.data.repository.balanceDeltas
 import com.iji.app.data.repository.writeTransaction
+import com.iji.app.ui.components.AccountIconKeys
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -627,6 +628,11 @@ class MainViewModel : ViewModel() {
                 // 币种跟着当前账本走：改名 / 换账本 / 改币种都会走到这里
                 syncDisplayCurrency()
             }
+        }
+        // 账户名 → iconKey 快照：账单行等处只拿得到账户名，图标要靠它换出真实 iconKey。
+        // 单独订阅而不挂在 accounts StateFlow 上：那个是 WhileSubscribed，账本页并不订阅它。
+        viewModelScope.launch {
+            accountRepository.accounts.collect { AccountIconKeys.update(it) }
         }
     }
 

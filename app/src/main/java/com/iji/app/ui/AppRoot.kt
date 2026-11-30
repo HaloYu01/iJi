@@ -1168,29 +1168,21 @@ fun IjiApp() {
                     }
                 }
             }
-        }
-        // 预测性返回动画总闸（偏好设置「预测性返回动画」开关）：
-        // NavHost 自带预测性返回转场（手势进度 seekTo 驱动页面回退，无配置项可关），
-        // 开关关闭时由本 handler 在 NavHost 之前拦下手势（组合顺序在 NavHost 之后 =
-        // 注册更晚 = 优先级更高），进度被吞掉、页面不再跟手；松手提交时正常出栈，
-        // 仍播放常规 pop 转场——与 PredictiveBackSettings「关闭行为不变、无跟手动画」的语义一致。
-        //
-        // 优先级链（同一 OnBackPressedDispatcher，后注册者先响应；Miuix Scaffold 的 popup 槽
-        // 最先 subcompose，故弹窗内 handler 优先级最低，弹窗打开时实际由 OverlayBackHandler 兜底）：
-        //   OverlayBackHandler（栈非空时启用） > 本闸（栈空、可出栈、开关关闭时启用）
-        //   > NavHost 内置 handler（可出栈时启用） > 弹窗自身 handler（兜底）
-        // 本闸与 OverlayBackHandler 按返回栈是否为空互斥启用，二者不会同时生效。
-        PredictiveBackHandler(
-            enabled = !PredictiveBackSettings.enabled &&
+
+            // 预测性返回总闸：NavHost 的跟手转场无配置项可关，开关关闭时由本 handler 吞进度、松手再出栈。
+            // 必须留在 BoxWithConstraints 内且位于 NavHost 之后：dispatcher 只发给最后注册的已启用回调，
+            // 而 NavHost 在其 subcomposition 里（效果在测量阶段才应用），写在外面会先注册、抢不到手势。
+            val pbGateEnabled = !PredictiveBackSettings.enabled &&
                 LocalOverlayBackStack.current.isEmpty &&
                 backStackEntry != null &&
-                navController.previousBackStackEntry != null,
-        ) { progress ->
-            try {
-                progress.collect { /* 吞掉进度：不 seek、不驱动任何动画 */ }
-                navController.popBackStack()
-            } catch (e: CancellationException) {
-                // 手势取消：本闸没有产生任何动画状态，无需复位
+                navController.previousBackStackEntry != null
+            PredictiveBackHandler(enabled = pbGateEnabled) { progress ->
+                try {
+                    progress.collect { /* 吞掉进度：不 seek、不驱动任何动画 */ }
+                    navController.popBackStack()
+                } catch (e: CancellationException) {
+                    // 手势取消：本闸没有产生任何动画状态，无需复位
+                }
             }
         }
 

@@ -2,6 +2,8 @@
 
 > **单一权威文档 · 最后更新 2026-11-30**
 > 本轮（11-30）：**修复资产改名后账单不同步**——账户名是账单/周期规则/模板/自动记账映射的引用键，改名原先只写 accounts 行。现 `AccountDao.updateWithRenameCascade` 单事务级联 transactions.account / transferToAccount / splits（JSON 精确匹配重写，见 `SplitsRename.kt`）/ recurring_rules.account；模板与自动记账映射由 `MainViewModel.migrateAccountNameReferences` 迁移。新增 SplitsRenameTest 7 例；模拟器端到端验证改名后账单标签、本月收支、删除回滚余额均正确。FormattersTest 10 例失败为存量问题（货币符号，与 AutoAssetMatcherTest/AboutDataTest 同类）。
+> 本轮（11-30）：**修复账单页资产图标**——账单行 / 记一笔 / 模板按账户**名**查素材，改名或「名字≠图标名」的账户会退化成灰底首字（资产页却显示正确 logo）。新增 `AccountIconKeys`（账户名→iconKey 快照，MainViewModel 持续订阅账户表维护），`AccountIconImage` 统一先换出真实 iconKey 再解析。另修 `AccountIcon` 文字徽标沉底：继承的 bodyMedium 行高 20sp 远大于徽标字号，现去掉 fontPadding 并裁掉行高富余。模拟器截图验证两项均通过；单测结果与改动前一致。
+> 本轮（11-30）：**文字徽标居中统一到所有圆底首字**——把上条的徽标样式抽成 `GlyphBadge.kt` 的 `glyphBadgeStyle()`，`AccountIcon`、`IconLoader.IconInitial`（分类无素材时的首字徽标）、`AboutScreen` 应用图标兜底三处统一调用。实测：分类宫格 40dp / 账单行 42dp 字号大、行高富余小，新旧包本来就居中（墨迹中心偏移均 -0.5px）；差异只在 16dp（记账规则行）这种字号≈6sp 的小徽标：旧包沉底 +10.5px（≈4dp），新包 -0.5px。存量问题待处理：删除分类确认框在模拟器上卡在「正在统计受影响的账单…」（`categoryUsage` 返回 null → 确认键禁用），本轮未改。
 > 本轮（11-13，v1.1.0）：**minSdk 33→30（兼容 Android 11+）**、移除死依赖 miuix-blur、修复全部 NewApi；实况通知 <35 自动回落普通通知为既有逻辑，本轮验证确认。见 **§8.8**。
 > 本轮（11-12）：加密备份改成「先 gzip 再 AES」（新旧格式都认）、文件导入按字节识别、网盘按 7 份保留、识屏/分享临时图用完即删。真机与模拟器验证结果见 **§8.7**，剩余待办见 **§9.1**。
 > 原 8 份 Markdown（本文 + README + 6 份专题/历史文档）已收敛为「本文 + 一页 README」；重复段落删除，历史过程只保留结论与理由。

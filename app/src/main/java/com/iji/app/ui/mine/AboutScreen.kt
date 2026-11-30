@@ -3,6 +3,7 @@ package com.iji.app.ui.mine
 import com.iji.app.update.UpdateFlow
 import com.iji.app.ui.components.IjiTextAction
 import com.iji.app.ui.components.LocalSnackbarController
+import com.iji.app.ui.components.glyphBadgeStyle
 import top.yukonga.miuix.kmp.basic.SnackbarDuration
 import com.iji.app.ui.theme.LocalDimens
 import com.iji.app.ui.theme.AppleRed
@@ -761,6 +762,7 @@ private fun AboutAppIcon(bitmap: ImageBitmap?, appName: String, size: Dp) {
                 color = Color.White,
                 fontWeight = FontWeight.Bold,
                 fontSize = (size.value * 0.42f).sp,
+                style = glyphBadgeStyle(),
             )
         }
     }

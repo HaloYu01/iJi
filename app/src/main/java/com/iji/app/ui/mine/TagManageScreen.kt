@@ -27,7 +27,6 @@ import com.iji.app.data.repository.TagStore
 import com.iji.app.ui.components.IjiDialog
 import com.iji.app.ui.components.IjiInlineIconAction
 import com.iji.app.ui.components.IjiSettingsDivider
-import com.iji.app.ui.components.IjiTextAction
 import com.iji.app.ui.components.LocalSnackbarController
 import com.iji.app.ui.components.ijiTopBarContentPadding
 import com.iji.app.ui.theme.AppleRed
@@ -45,6 +44,7 @@ import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Close
+import top.yukonga.miuix.kmp.icon.extended.Edit
 
 /** 标签管理页当前打开的操作（同一时刻只开一个） */
 private sealed interface TagDialog {
@@ -98,7 +98,7 @@ fun TagManageScreen(
             )
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 RuleLine("锁定：", "有账单在用就不能改名、删除；点整行可查看关联账单。")
-                RuleLine("可修改 / 删除：", "0 笔账单在用时才显示「编辑」「删除」，操作前会弹窗说明结果。")
+                RuleLine("可修改 / 删除：", "0 笔账单在用时才显示编辑（铅笔）与删除（×）图标，操作前会弹窗说明结果。")
                 RuleLine("原因：", "账单里的标签是记账时写入的，改标签池不会同步改账单，避免两边对不上。")
             }
 
@@ -293,7 +293,7 @@ private fun TagRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                IjiTextAction(text = "编辑", compact = true, onClick = onRename)
+                IjiInlineIconAction(MiuixIcons.Edit, "编辑", onClick = onRename)
                 IjiInlineIconAction(MiuixIcons.Close, "删除", onClick = onDelete)
             }
         }

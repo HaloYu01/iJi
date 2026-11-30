@@ -6,6 +6,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -25,6 +26,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -46,10 +48,15 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import com.iji.app.ui.components.IjiDialog
+import com.iji.app.ui.components.IjiFormCard
+import com.iji.app.ui.components.IjiFormDivider
+import com.iji.app.ui.components.IjiFormSectionTitle
+import com.iji.app.ui.components.IjiFormTextField
 import com.iji.app.ui.components.IjiSegmentedContent
 import com.iji.app.ui.components.IjiSegmentedRow
 import com.iji.app.ui.components.IjiSwitchRow
@@ -76,6 +83,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.SolidColor
@@ -88,11 +96,13 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.iji.app.MainViewModel
 import com.iji.app.data.model.Category
@@ -121,10 +131,12 @@ import com.iji.app.ui.theme.MiuixPrimary
 import com.iji.app.ui.theme.Radius
 import com.iji.app.ui.theme.TextSecondary
 import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.extended.Add
 import top.yukonga.miuix.kmp.icon.extended.ChevronForward
 import top.yukonga.miuix.kmp.icon.extended.Close
 import top.yukonga.miuix.kmp.icon.extended.Download
 import top.yukonga.miuix.kmp.icon.extended.ExpandMore
+import top.yukonga.miuix.kmp.icon.extended.Ok
 import top.yukonga.miuix.kmp.icon.extended.Send
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -502,7 +514,7 @@ fun AddTransactionSheet(
     var submitting by remember(formSession) { mutableStateOf(false) }
     // 草稿开关：落库后关闭，同时让在途的防抖写盘失效
     var draftEnabled by rememberSaveable(formSession) { mutableStateOf(true) }
-    var showActionsDialog by remember(formSession) { mutableStateOf(false) }
+    var showMoreSheet by remember(formSession) { mutableStateOf(false) }
     // 待应用的模板：表单非空时先确认覆盖
     var pendingTemplate by remember(formSession) { mutableStateOf<TransactionTemplate?>(null) }
     var tags by rememberSaveable(formSession) {
@@ -551,12 +563,21 @@ fun AddTransactionSheet(
     /** 是否涉及报销 / 垫付：由状态推导，不再单独存一个开关 */
     val reimburse = reimburseState != com.iji.app.data.model.ReimburseState.NONE
     var reconciled by rememberSaveable(formSession) { mutableStateOf(existing?.reconciled ?: false) }
-    /** 「更多」是否被填过：用于给入口 chip 上色，提示有隐藏信息 */
-    val moreFilled = merchant.isNotBlank() || counterparty.isNotBlank() ||
-        counterpartyContact.isNotBlank() || counterpartyOrg.isNotBlank() ||
-        reimburseState != com.iji.app.data.model.ReimburseState.NONE || reconciled
     // 当前分类是否借贷类：决定面板上是否出现「对方资料」区（见下方 CounterpartySection）
     val borrowDirection = com.iji.app.ui.assets.borrowDirectionOfCategory(selectedCategoryId)
+    /**
+     * 「更多」里已设置的项数：给入口 chip 计数 + 上色。
+     * 只数「更多」面板里有的项——优惠 / 附件 / 组合付款在功能排上各有 chip，
+     * 算进来会出现「更多亮着、点进去却没东西」。
+     */
+    val moreCount = listOf(
+        merchant.isNotBlank(),
+        counterparty.isNotBlank() && borrowDirection == null,
+        reimburseState != com.iji.app.data.model.ReimburseState.NONE,
+        reconciled,
+        excludeFromStats,
+        excludeFromBudget,
+    ).count { it }
 
     var showDatePicker by remember(formSession) { mutableStateOf(false) }
     // 备注是**行内编辑**（不弹二次弹窗）：true = 日期/备注行里的备注位变成输入框
@@ -584,9 +605,7 @@ fun AddTransactionSheet(
     var showLedgerDialog by remember(formSession) { mutableStateOf(false) }
     /** 编辑态待迁移的目标账本：确认后才真正改 [ledger] */
     var pendingLedger by remember(formSession) { mutableStateOf<String?>(null) }
-    var showMarkDialog by remember(formSession) { mutableStateOf(false) }
     var showAttachmentDialog by remember(formSession) { mutableStateOf(false) }
-    var showMoreDialog by remember(formSession) { mutableStateOf(false) }
     var showTemplateDialog by remember(formSession) { mutableStateOf(openTemplatePicker) }
 
     // 记账模板：改动后立即刷新（DataStore Flow），空列表时面板上不显示模板入口
@@ -1106,46 +1125,6 @@ fun AddTransactionSheet(
         },
     )
 
-    // 标记弹窗：支出与预算的计入状态相互独立
-    IjiDialog(
-        show = showMarkDialog,
-        onDismissRequest = { showMarkDialog = false },
-        title = "计入标记",
-        confirmText = "完成",
-        onConfirm = { showMarkDialog = false },
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            IjiSwitchRow(
-                title = "计入收支",
-                desc = "关闭后不计入本月收支统计与分类汇总",
-                checked = !excludeFromStats,
-                onCheckedChange = { excludeFromStats = !it },
-            )
-            IjiSwitchRow(
-                title = "计入预算",
-                desc = "关闭后不计入预算进度（仍计入收支）",
-                checked = !excludeFromBudget,
-                onCheckedChange = { excludeFromBudget = !it },
-            )
-        }
-    }
-
-    // 更多信息弹窗：商家 / 对方 / 垫付状态 / 已对账
-    MoreInfoDialog(
-        show = showMoreDialog,
-        merchant = merchant,
-        counterparty = counterparty,
-        reconciled = reconciled,
-        onDismissRequest = { showMoreDialog = false },
-        showCounterparty = borrowDirection == null,
-        onConfirm = { m, c, r ->
-            merchant = m
-            counterparty = c
-            reconciled = r
-            showMoreDialog = false
-        },
-    )
-
     // 附件弹窗：添加 / 移除图片
     AttachmentDialog(
         show = showAttachmentDialog,
@@ -1195,56 +1174,6 @@ fun AddTransactionSheet(
             pendingTemplate = null
         },
     )
-
-    // 「更多」二级菜单：低频项收进固定入口，窄屏不必横滑寻找
-    IjiDialog(
-        show = showActionsDialog,
-        onDismissRequest = { showActionsDialog = false },
-        title = "更多选项",
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            // 报销 / 垫付状态：与「报销」开关合并为同一控件（reimburse = 状态 ≠ 不涉及）
-            Text(
-                "报销 / 垫付",
-                style = MaterialTheme.typography.bodySmall,
-                color = TextSecondary,
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                com.iji.app.data.model.ReimburseState.entries.forEach { state ->
-                    ActionChip(
-                        label = when (state) {
-                            com.iji.app.data.model.ReimburseState.NONE -> "不涉及"
-                            com.iji.app.data.model.ReimburseState.PENDING -> "待处理"
-                            com.iji.app.data.model.ReimburseState.PENDING_CONFIRM -> "待确认"
-                            com.iji.app.data.model.ReimburseState.SETTLED -> "已结清"
-                        },
-                        selected = reimburseState == state,
-                        onClick = { reimburseState = state },
-                    )
-                }
-            }
-            // 组合付款 / 优惠 / 附件在面板 chip 排，这里只留低频项
-            ActionMenuRow(
-                label = "计入标记",
-                value = when {
-                    excludeFromStats && excludeFromBudget -> "均不计入"
-                    excludeFromStats -> "不计收支"
-                    excludeFromBudget -> "不计预算"
-                    else -> ""
-                },
-            ) {
-                showActionsDialog = false
-                showMarkDialog = true
-            }
-            ActionMenuRow(
-                label = "商家 / 对方",
-                value = listOf(merchant, counterparty).firstOrNull { it.isNotBlank() } ?: "",
-            ) {
-                showActionsDialog = false
-                showMoreDialog = true
-            }
-        }
-    }
 
     // 滚轮选项：滚到中间即暂定，点确定提交
     WheelOptionDialog(
@@ -1496,11 +1425,14 @@ fun AddTransactionSheet(
                     account = account,
                     tags = tags,
                     tagPicked = tagPicked,
-                    moreActive = discountOn || excludeFromStats || excludeFromBudget ||
-                        moreFilled || attachments.isNotEmpty() || splits.size > 1,
+                    moreCount = moreCount,
                     onPickAccount = { showAccountDialog = true },
                     onPickTags = { showTagDialog = true },
-                    onOpenActions = { showActionsDialog = true },
+                    // 先收起备注输入条：它浮在面板上，不收会把键盘和输入框一起留在「更多」底下
+                    onOpenActions = {
+                        endNoteEditing()
+                        showMoreSheet = true
+                    },
                     // 转账的转出 / 转入账户在中部 TransferPanel 里选，功能排不重复账户 chip
                     showAccountChip = type != TransactionType.TRANSFER,
                     templateCount = templates.size.takeIf { it > 0 },
@@ -1633,6 +1565,25 @@ fun AddTransactionSheet(
             }
         }
     }
+
+    // 「更多」面板叠在记一笔抽屉之上：声明在抽屉之后，返回键才会先关它（后注册者优先）
+    MoreOptionsSheet(
+        show = showMoreSheet,
+        reimburseState = reimburseState,
+        onReimburseState = { reimburseState = it },
+        merchant = merchant,
+        onMerchantChange = { merchant = it.take(30) },
+        counterparty = counterparty,
+        onCounterpartyChange = { counterparty = it.take(30) },
+        showCounterparty = borrowDirection == null,
+        reconciled = reconciled,
+        onReconciledChange = { reconciled = it },
+        excludeFromStats = excludeFromStats,
+        onExcludeFromStatsChange = { excludeFromStats = it },
+        excludeFromBudget = excludeFromBudget,
+        onExcludeFromBudgetChange = { excludeFromBudget = it },
+        onDismiss = { showMoreSheet = false },
+    )
 }
 
 // ── section 子 Composable（便于复用与预览）──
@@ -1740,15 +1691,15 @@ private fun SplitPaymentDialog(
                     fontWeight = FontWeight.Medium,
                 )
                 Spacer(Modifier.weight(1f))
+                // 添加账户提到右上角：新增一行是这块区域的主操作，比金额状态提示更常被点
                 Text(
-                    when {
-                        totalCents == 0L -> "请先输入金额"
-                        diffCents == 0L -> "与金额一致"
-                        diffCents > 0L -> "还差 ${formatMoney(diffCents)}"
-                        else -> "超出 ${formatMoney(-diffCents)}"
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (diffCents == 0L) TextSecondary else MaterialTheme.colorScheme.onSurface,
+                    "＋ 添加账户",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MiuixPrimary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(Radius.sm))
+                        .clickable { rows = rows + SplitRow() }
+                        .padding(vertical = 6.dp, horizontal = 4.dp),
                 )
             }
 
@@ -1765,14 +1716,16 @@ private fun SplitPaymentDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        // 账户：复用统一账户选择器，避免第三套列表
+                        // 账户块与金额块用**同一构造**（同底色 / 同 48dp 最小高 / 同内边距）：
+                        // 此前账户块是自绘行、金额块是 Miuix TextField，两套实现高度差一截，视觉失衡
                         Row(
                             modifier = Modifier
                                 .weight(1f)
                                 .clip(RoundedCornerShape(Radius.md))
                                 .background(MaterialTheme.colorScheme.surfaceVariant)
                                 .clickable { pickerRowIndex = index }
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                .heightIn(min = 48.dp)
+                                .padding(horizontal = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             if (row.account.isNotBlank()) {
@@ -1788,43 +1741,68 @@ private fun SplitPaymentDialog(
                                 modifier = Modifier.weight(1f),
                             )
                         }
-                        Box(modifier = Modifier.width(104.dp)) {
-                            top.yukonga.miuix.kmp.basic.TextField(
+                        Box(
+                            modifier = Modifier
+                                .width(104.dp)
+                                .clip(RoundedCornerShape(Radius.md))
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .heightIn(min = 48.dp)
+                                .padding(horizontal = 12.dp),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            if (row.amount.isBlank()) {
+                                Text("金额", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                            }
+                            BasicTextField(
                                 value = row.amount,
                                 onValueChange = { raw ->
                                     val clean = sanitizeAmountInput(raw)
                                     rows = rows.toMutableList().also { it[index] = it[index].copy(amount = clean) }
                                 },
+                                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                ),
+                                cursorBrush = SolidColor(MiuixPrimary),
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Decimal,
+                                    imeAction = ImeAction.Done,
+                                ),
                                 modifier = Modifier.fillMaxWidth(),
-                                label = "金额",
-                                useLabelAsPlaceholder = true,
                             )
                         }
-                        // 至少保留一行，否则弹窗会空掉
+                        // 至少保留一行，否则弹窗会空掉；44dp 触摸区，一眼可点
                         if (rows.size > 1) {
-                            Text(
-                                "×",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = TextSecondary,
+                            Box(
                                 modifier = Modifier
+                                    .size(44.dp)
                                     .clip(CircleShape)
-                                    .clickable { rows = rows.toMutableList().also { it.removeAt(index) } }
-                                    .padding(6.dp),
-                            )
+                                    .clickable { rows = rows.toMutableList().also { it.removeAt(index) } },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    MiuixIcons.Close,
+                                    contentDescription = "删除此账户",
+                                    tint = TextSecondary,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
                         }
                     }
                 }
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
+                // 金额状态提示（从右上角让位给「添加账户」后落到这）
                 Text(
-                    "＋ 添加账户",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MiuixPrimary,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(Radius.sm))
-                        .clickable { rows = rows + SplitRow() }
-                        .padding(vertical = 6.dp, horizontal = 4.dp),
+                    when {
+                        totalCents == 0L -> "请先输入金额"
+                        diffCents == 0L -> "与金额一致"
+                        diffCents > 0L -> "还差 ${formatMoney(diffCents)}"
+                        else -> "超出 ${formatMoney(-diffCents)}"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (diffCents == 0L) TextSecondary else MaterialTheme.colorScheme.onSurface,
                 )
                 Spacer(Modifier.weight(1f))
                 if (totalCents != 0L) {
@@ -2516,8 +2494,8 @@ private fun ActionRow(
     account: String,
     tags: List<String>,
     tagPicked: Boolean,
-    /** 收纳起来的低频项是否有内容 / 已开启 */
-    moreActive: Boolean,
+    /** 「更多」面板里已设置的项数：0 = 不高亮、不计数 */
+    moreCount: Int,
     onPickAccount: () -> Unit,
     onPickTags: () -> Unit,
     onOpenActions: () -> Unit,
@@ -2542,54 +2520,81 @@ private fun ActionRow(
     attachmentCount: Int = 0,
     onOpenAttachments: () -> Unit = {},
 ) {
+    val scrollState = rememberScrollState()
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // 常用项横滑；「更多」固定在右侧，窄屏也能直接看到
-        Row(
-            modifier = Modifier
-                .weight(1f)
-                .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (templateCount != null) {
-                ActionChip(label = "模板 $templateCount", selected = false, onClick = onOpenTemplates)
-            }
-            if (showAccountChip) {
+        Box(modifier = Modifier.weight(1f)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(scrollState),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (templateCount != null) {
+                    ActionChip(label = "模板 $templateCount", selected = false, onClick = onOpenTemplates)
+                }
+                if (showAccountChip) {
+                    ActionChip(
+                        // 空账户时不能留一个空胶囊：这是支出 / 收入唯一的选账户入口
+                        label = account.ifBlank { "账户" },
+                        // 账户 chip 表达的是「当前值」而非「已开启」：走中性态，
+                        // 常驻一个主色高亮的 chip 会稀释其它 chip「亮 = 有内容」的提示
+                        selected = false,
+                        isCurrentValue = account.isNotBlank(),
+                        onClick = onPickAccount,
+                        leadingIcon = { AccountIconImage(iconKey = account, size = IjiIconSize.Inline) },
+                    )
+                }
+                // 常用项直接展开，少一次点击
+                if (showSplitEntry) {
+                    ActionChip(
+                        label = if (splitCount > 1) "组合付款 $splitCount" else "组合付款",
+                        selected = splitCount > 1,
+                        onClick = onOpenSplit,
+                    )
+                }
+                if (showDiscountEntry) {
+                    ActionChip(label = "优惠", selected = discountOn, onClick = onOpenDiscount)
+                }
                 ActionChip(
-                    // 空账户时不能留一个空胶囊：这是支出 / 收入唯一的选账户入口
-                    label = account.ifBlank { "账户" },
-                    selected = true,
-                    onClick = onPickAccount,
-                    leadingIcon = { AccountIconImage(iconKey = account, size = IjiIconSize.Inline) },
+                    label = if (tagPicked) "标签 ${tags.size}" else "标签",
+                    selected = tagPicked,
+                    onClick = onPickTags,
+                )
+                ActionChip(
+                    label = if (attachmentCount > 0) "附件 $attachmentCount" else "附件",
+                    selected = attachmentCount > 0,
+                    onClick = onOpenAttachments,
                 )
             }
-            // 常用项直接展开，少一次点击
-            if (showSplitEntry) {
-                ActionChip(
-                    label = if (splitCount > 1) "组合付款 $splitCount" else "组合付款",
-                    selected = splitCount > 1,
-                    onClick = onOpenSplit,
-                )
+            // 右缘渐隐：右侧还有 chip 被藏在屏幕外时才出现，提示这一排可以滑。
+            // 外层 matchParentSize 只做定位（不参与测量，不会把这一排撑高），渐隐本身只占右缘 32dp
+            if (scrollState.canScrollForward) {
+                Box(modifier = Modifier.matchParentSize()) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .fillMaxHeight()
+                            .width(32.dp)
+                            .background(
+                                Brush.horizontalGradient(
+                                    listOf(Color.Transparent, MaterialTheme.colorScheme.background),
+                                ),
+                            ),
+                    )
+                }
             }
-            if (showDiscountEntry) {
-                ActionChip(label = "优惠", selected = discountOn, onClick = onOpenDiscount)
-            }
-            ActionChip(
-                label = if (tagPicked) "标签 ${tags.size}" else "标签",
-                selected = tagPicked,
-                onClick = onPickTags,
-            )
-            ActionChip(
-                label = if (attachmentCount > 0) "附件 $attachmentCount" else "附件",
-                selected = attachmentCount > 0,
-                onClick = onOpenAttachments,
-            )
         }
         Spacer(Modifier.width(6.dp))
-        ActionChip(label = "更多", selected = moreActive, onClick = onOpenActions)
+        ActionChip(
+            label = if (moreCount > 0) "更多 $moreCount" else "更多",
+            selected = moreCount > 0,
+            onClick = onOpenActions,
+        )
     }
 }
 
@@ -2658,58 +2663,248 @@ private fun CounterpartySection(
 }
 
 /**
- * 「更多」弹窗：商家 / 对方 / 垫付状态 / 已对账。
+ * 「更多」底部面板：报销 / 垫付、已对账、计入标记、商家 / 对方。
+ *
+ * 全部平铺在一层、改即生效（MIUI 设置面板的做法）：此前「更多 → 商家/对方 → 弹窗」
+ * 「更多 → 计入标记 → 弹窗」要三步才能打第一个字。没有「确定」按钮，关闭 = 收起而非撤销，
+ * 也就不存在「改了没点确定」的歧义。
  *
  * 这些字段实体与领域模型里早已存在，但此前没有录入入口，数据永远是空值，
- * 商家归因、应收核销、对账也就无从谈起。此处统一补齐。
+ * 商家归因、应收核销、对账也就无从谈起。
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun MoreInfoDialog(
+private fun MoreOptionsSheet(
     show: Boolean,
+    reimburseState: com.iji.app.data.model.ReimburseState,
+    onReimburseState: (com.iji.app.data.model.ReimburseState) -> Unit,
     merchant: String,
+    onMerchantChange: (String) -> Unit,
     counterparty: String,
-    reconciled: Boolean,
-    onDismissRequest: () -> Unit,
+    onCounterpartyChange: (String) -> Unit,
     /** 借入 / 借出分类下「对方」已由面板上的「对方资料」区承担，这里不再重复一个同名输入框 */
-    showCounterparty: Boolean = true,
-    onConfirm: (String, String, Boolean) -> Unit,
+    showCounterparty: Boolean,
+    reconciled: Boolean,
+    onReconciledChange: (Boolean) -> Unit,
+    excludeFromStats: Boolean,
+    onExcludeFromStatsChange: (Boolean) -> Unit,
+    excludeFromBudget: Boolean,
+    onExcludeFromBudgetChange: (Boolean) -> Unit,
+    onDismiss: () -> Unit,
 ) {
-    var m by remember(show) { mutableStateOf(merchant) }
-    var c by remember(show) { mutableStateOf(counterparty) }
-    var r by remember(show) { mutableStateOf(reconciled) }
+    // 报销选项默认收起：多数账单不涉及，四个 chip 常驻会把开关区顶出首屏
+    var reimburseExpanded by rememberSaveable { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
+    RegisterOverlayBackLayer(show = show, onDismiss = onDismiss, label = "more-sheet")
 
-    IjiDialog(
+    OverlayBottomSheet(
         show = show,
-        onDismissRequest = onDismissRequest,
-        title = "更多信息",
-        confirmText = "完成",
-        onConfirm = { onConfirm(m, c, r) },
+        onDismissRequest = onDismiss,
+        title = null,
+        defaultWindowInsetsPadding = false,
+        // 标题整行放进弹层自带的标题槽：title=null 时该槽是 18dp 死空白，填上内容即消除
+        startAction = { MoreSheetHeader(onClose = onDismiss) },
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            top.yukonga.miuix.kmp.basic.TextField(
-                value = m,
-                onValueChange = { m = it.take(30) },
-                modifier = Modifier.fillMaxWidth(),
-                label = "商家 / 收款方",
-                useLabelAsPlaceholder = true,
-            )
-            if (showCounterparty) {
-                top.yukonga.miuix.kmp.basic.TextField(
-                    value = c,
-                    onValueChange = { c = it.take(30) },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = "对方（借款人 / 报销项目）",
-                    useLabelAsPlaceholder = true,
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                // 抽屉不做系统 insets（defaultWindowInsetsPadding = false），自行避让手势条与键盘
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 12.dp)
+                .padding(bottom = 12.dp),
+        ) {
+            IjiFormSectionTitle("标记")
+            IjiFormCard {
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                    ReimburseRow(
+                        state = reimburseState,
+                        expanded = reimburseExpanded,
+                        onToggle = { reimburseExpanded = !reimburseExpanded },
+                    )
+                    AnimatedVisibility(
+                        visible = reimburseExpanded,
+                        enter = expandVertically() + fadeIn(),
+                        exit = shrinkVertically() + fadeOut(),
+                    ) {
+                        // 2×2 等宽：四个 chip 一排放不下（256dp 内容宽），自然换行会成 3+1 的不对称布局
+                        FlowRow(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            maxItemsInEachRow = 2,
+                        ) {
+                            com.iji.app.data.model.ReimburseState.entries.forEach { state ->
+                                ActionChip(
+                                    label = reimburseStateLabel(state),
+                                    selected = reimburseState == state,
+                                    onClick = { onReimburseState(state) },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        }
+                    }
+                }
+                IjiFormDivider()
+                IjiSwitchRow(
+                    title = "已对账",
+                    desc = "与银行 / 支付账单核对无误后打开",
+                    checked = reconciled,
+                    onCheckedChange = onReconciledChange,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                )
+                IjiFormDivider()
+                IjiSwitchRow(
+                    title = "计入收支",
+                    desc = "关闭后不计入本月收支统计与分类汇总",
+                    checked = !excludeFromStats,
+                    onCheckedChange = { onExcludeFromStatsChange(!it) },
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                )
+                IjiFormDivider()
+                IjiSwitchRow(
+                    title = "计入预算",
+                    desc = "关闭后不计入预算进度（仍计入收支）",
+                    checked = !excludeFromBudget,
+                    onCheckedChange = { onExcludeFromBudgetChange(!it) },
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                 )
             }
-            IjiSwitchRow(
-                title = "已对账",
-                desc = "与银行 / 支付账单核对无误后勾选",
-                checked = r,
-                onCheckedChange = { r = it },
-            )
+
+            IjiFormSectionTitle("对象", modifier = Modifier.padding(top = 16.dp))
+            IjiFormCard {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    SheetFieldLabel("商家 / 收款方")
+                    IjiFormTextField(
+                        value = merchant,
+                        onValueChange = onMerchantChange,
+                        placeholder = "如：美团、滴滴、某某超市",
+                        // 下面还有「对方」就跳过去，没有就直接收键盘
+                        keyboardOptions = KeyboardOptions(
+                            imeAction = if (showCounterparty) ImeAction.Next else ImeAction.Done,
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onNext = { focusManager.moveFocus(FocusDirection.Down) },
+                            onDone = { focusManager.clearFocus() },
+                        ),
+                    )
+                    if (showCounterparty) {
+                        Spacer(Modifier.height(14.dp))
+                        SheetFieldLabel("对方（借款人 / 报销项目）")
+                        IjiFormTextField(
+                            value = counterparty,
+                            onValueChange = onCounterpartyChange,
+                            placeholder = "姓名或项目名",
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
+                        )
+                    }
+                }
+            }
         }
     }
+}
+
+private fun reimburseStateLabel(state: com.iji.app.data.model.ReimburseState): String = when (state) {
+    com.iji.app.data.model.ReimburseState.NONE -> "不涉及"
+    com.iji.app.data.model.ReimburseState.PENDING -> "待处理"
+    com.iji.app.data.model.ReimburseState.PENDING_CONFIRM -> "待确认"
+    com.iji.app.data.model.ReimburseState.SETTLED -> "已结清"
+}
+
+/** 弹层头部：标题 + 「改即生效」提示 + 关闭按钮，单行排布（挂在弹层自带的标题槽） */
+@Composable
+private fun MoreSheetHeader(onClose: () -> Unit) {
+    Row(
+        // fillMaxWidth 让提示文字吃掉中间弹性宽度，× 才能贴到行右缘
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "更多",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            "改动即时生效",
+            style = MaterialTheme.typography.bodySmall,
+            color = TextSecondary,
+            maxLines = 1,
+            modifier = Modifier.weight(1f),
+        )
+        Icon(
+            MiuixIcons.Close,
+            contentDescription = "关闭",
+            tint = TextSecondary,
+            modifier = Modifier
+                // 点击区保持 48dp（项目触摸目标下限），只把图标画小（图标选择弹层同款手法）
+                .size(48.dp)
+                .offset(x = 6.dp)
+                .clip(CircleShape)
+                .clickable(onClick = onClose)
+                .padding(14.dp),
+        )
+    }
+}
+
+/** 报销 / 垫付行：左标题、右当前状态 + 可旋转的展开箭头，点击展开 / 收起四个状态 chip */
+@Composable
+private fun ReimburseRow(
+    state: com.iji.app.data.model.ReimburseState,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+) {
+    val involved = state != com.iji.app.data.model.ReimburseState.NONE
+    // 箭头跟手转：收起朝下、展开朝上
+    val chevronAngle by animateFloatAsState(if (expanded) -90f else 90f, label = "chevron")
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            // 点击区兜到 44dp，与开关行等高
+            .heightIn(min = 44.dp)
+            .clip(RoundedCornerShape(Radius.md))
+            .clickable(onClick = onToggle),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            "报销 / 垫付",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            reimburseStateLabel(state),
+            style = MaterialTheme.typography.bodySmall,
+            color = if (involved) MiuixPrimary else TextSecondary,
+            fontWeight = if (involved) FontWeight.SemiBold else FontWeight.Normal,
+        )
+        Spacer(Modifier.width(4.dp))
+        Icon(
+            MiuixIcons.ChevronForward,
+            contentDescription = if (expanded) "收起" else "展开",
+            tint = TextSecondary,
+            modifier = Modifier
+                .size(16.dp)
+                .rotate(chevronAngle),
+        )
+    }
+}
+
+/** 弹层卡片内的字段名：固定在输入框外，输入框内只留占位文字 */
+@Composable
+private fun SheetFieldLabel(text: String) {
+    Text(
+        text,
+        modifier = Modifier.padding(start = 4.dp, bottom = 8.dp),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
+        fontWeight = FontWeight.Medium,
+    )
 }
 
 // ── 计入标记 / 优惠 / 附件 ──
@@ -3062,58 +3257,39 @@ private fun KeyRow(content: @Composable RowScope.() -> Unit) {
     Row(Modifier.fillMaxWidth()) { content() }
 }
 
-/** 「更多」菜单行：左标题、右当前值 + 箭头 */
-@Composable
-private fun ActionMenuRow(
-    label: String,
-    value: String,
-    enabled: Boolean = true,
-    onClick: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(Radius.md))
-            .background(MaterialTheme.colorScheme.surfaceVariant)
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = if (enabled) MaterialTheme.colorScheme.onSurface else TextSecondary,
-            modifier = Modifier.weight(1f),
-        )
-        if (value.isNotEmpty()) {
-            Text(value, style = MaterialTheme.typography.bodySmall, color = MiuixPrimary)
-            Spacer(Modifier.width(4.dp))
-        }
-        Icon(
-            MiuixIcons.ChevronForward,
-            contentDescription = null,
-            tint = TextSecondary,
-            modifier = Modifier.size(16.dp),
-        )
-    }
-}
-
-/** 功能选择胶囊（选择账户/报销/标签/更多） */
+/**
+ * 功能选择胶囊（账户 / 标签 / 更多 / 报销状态）。
+ *
+ * 三种态：未选中（表单填充底）、选中（主色 12% 底 + 主色字，= 该功能已开启或有内容）、
+ * 当前值（surfaceVariant 底 + onSurface 中粗字，= 显示的是"现在选的是什么"，如账户）。
+ *
+ * @param isCurrentValue 当前值态：与 [selected] 互斥，用于常驻显示具体值的入口
+ */
 @Composable
 private fun ActionChip(
     label: String,
     selected: Boolean,
     onClick: () -> Unit,
     leadingIcon: (@Composable () -> Unit)? = null,
+    isCurrentValue: Boolean = false,
+    modifier: Modifier = Modifier,
 ) {
     Box(
-        modifier = Modifier
+        modifier = modifier
             // chip 只有 34dp 高，圆角再大就成胶囊了，保留方形感
             .clip(RoundedCornerShape(Radius.lg))
             // 未选中底色走表单填充对色：DividerGray 固定近白，暗色弹窗里是刺眼亮块
-            .background(if (selected) MiuixPrimary.copy(alpha = 0.12f) else ijiFormFillColor())
+            .background(
+                when {
+                    selected -> MiuixPrimary.copy(alpha = 0.12f)
+                    isCurrentValue -> MaterialTheme.colorScheme.surfaceVariant
+                    else -> ijiFormFillColor()
+                },
+            )
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 7.dp),
+        // 被 weight 撑宽时（报销 2×2）文字居中；自适应宽度时无差别
+        contentAlignment = Alignment.Center,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             leadingIcon?.invoke()
@@ -3121,8 +3297,17 @@ private fun ActionChip(
             Text(
                 label,
                 style = MaterialTheme.typography.bodySmall,
-                color = if (selected) MiuixPrimary else TextSecondary,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                // 未选中保持次要色：灰 = 没内容，与「当前值」的黑字、选中的主色字三分
+                color = when {
+                    selected -> MiuixPrimary
+                    isCurrentValue -> MaterialTheme.colorScheme.onSurface
+                    else -> TextSecondary
+                },
+                fontWeight = when {
+                    selected -> FontWeight.SemiBold
+                    isCurrentValue -> FontWeight.Medium
+                    else -> FontWeight.Normal
+                },
             )
         }
     }
@@ -3211,11 +3396,14 @@ private fun AccountPickerDialog(
 /**
  * 标签选择弹窗：多选 + 自定义。
  *
+ * 主角是**选标签**：chips 铺在最前面；新建标签收成 chips 末尾的一枚「＋ 新建」胶囊，
+ * 点开才出现输入框——新建是低频动作，常驻一个全宽输入框 + 实心按钮会喧宾夺主。
+ *
  * 标签来源为 [TagStore]；新增标签写回，与标签管理页等价。
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TagSelectDialog(
+internal fun TagSelectDialog(
     show: Boolean,
     initial: List<String>,
     context: Context,
@@ -3224,6 +3412,8 @@ private fun TagSelectDialog(
 ) {
     var picked by remember { mutableStateOf(initial) }
     var customTag by remember { mutableStateOf("") }
+    // 新建入口展开状态：平时只是一枚 chip，点开才出输入框
+    var addingTag by remember { mutableStateOf(false) }
     // 用户标签库（标签管理页维护的那份）
     val userTags by TagStore.observe(context)
         .collectAsStateWithLifecycle(initialValue = TagStore.DEFAULT)
@@ -3232,6 +3422,19 @@ private fun TagSelectDialog(
         (userTags + picked.filter { it !in userTags }).distinct()
     }
     val scope = rememberCoroutineScope()
+    val newTagFocus = remember { FocusRequester() }
+
+    /** 确认新建：写回已选与标签库，收起输入框 */
+    fun addTag() {
+        val tag = customTag.trim()
+        if (tag.isNotEmpty() && tag !in picked) {
+            picked = picked + tag
+            // 同时落到用户标签库，标签管理页能看到、也能在这里再选到
+            scope.launch { TagStore.add(context, tag) }
+        }
+        customTag = ""
+        addingTag = false
+    }
 
     IjiDialog(
         show = show,
@@ -3264,32 +3467,82 @@ private fun TagSelectDialog(
                             )
                         }
                     }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    top.yukonga.miuix.kmp.basic.TextField(
-                        customTag,
-                        { customTag = it.take(8) },
-                        Modifier.weight(1f),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    top.yukonga.miuix.kmp.basic.Button(
-                        onClick = {
-                            val tag = customTag.trim()
-                            if (tag.isNotEmpty() && tag !in picked) {
-                                picked = picked + tag
-                                // 同时落到用户标签库，标签管理页能看到、也能在这里再选到
-                                scope.launch { TagStore.add(context, tag) }
-                            }
-                            customTag = ""
-                        },
-                        modifier = Modifier.ijiButtonFocusRing(
-                            shape = com.kyant.capsule.ContinuousRoundedRectangle(
-                                top.yukonga.miuix.kmp.basic.ButtonDefaults.CornerRadius
+                    // 收纳式新建入口：只留一枚「＋」图标 chip，点开才展开输入框
+                    if (!addingTag) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(Radius.sm))
+                                .background(ijiFormFillColor())
+                                .clickable {
+                                    addingTag = true
+                                    // 输入框下一帧才进组合，等它挂上再请求焦点
+                                    scope.launch { newTagFocus.requestFocus() }
+                                }
+                                .padding(horizontal = 9.dp, vertical = 5.dp),
+                        ) {
+                            Icon(
+                                MiuixIcons.Add,
+                                contentDescription = "新建标签",
+                                tint = MiuixPrimary,
+                                modifier = Modifier.size(16.dp),
                             )
-                        ),
-                    ) {
-                        Text("添加", color = Color.White)
+                        }
                     }
+                }
+                if (addingTag) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        top.yukonga.miuix.kmp.basic.TextField(
+                            customTag,
+                            { customTag = it.take(8) },
+                            Modifier.weight(1f).focusRequester(newTagFocus),
+                            singleLine = true,
+                            // 收纳态下压薄：与标签 chips 的高度差不超过一截，避免再次喧宾夺主
+                            insideMargin = DpSize(14.dp, 10.dp),
+                            label = "标签名",
+                            useLabelAsPlaceholder = true,
+                            keyboardActions = KeyboardActions(onDone = { addTag() }),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        // 确认：✓；为空时置灰不可点
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .clickable(enabled = customTag.isNotBlank()) { addTag() },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                MiuixIcons.Ok,
+                                contentDescription = "添加",
+                                tint = if (customTag.isBlank()) TextSecondary else MiuixPrimary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        // 收起：×——展开后随时能返回选标签，不再卡在输入态
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    addingTag = false
+                                    customTag = ""
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                MiuixIcons.Close,
+                                contentDescription = "收起",
+                                tint = TextSecondary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                } else if (options.isEmpty()) {
+                    Text(
+                        "还没有标签，点「＋」创建第一个",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary,
+                    )
                 }
             }
     }

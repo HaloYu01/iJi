@@ -36,7 +36,6 @@ import com.iji.app.DaySummary
 import com.iji.app.MainViewModel
 import com.iji.app.data.model.Transaction
 import com.iji.app.ui.components.ContentState
-import com.iji.app.ui.components.IjiIcons
 import com.iji.app.ui.components.IjiTopBar
 import com.iji.app.ui.components.StateView
 import com.iji.app.ui.components.TransactionRow
@@ -55,6 +54,8 @@ import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.extended.Reset
 import java.time.LocalDate
 import java.time.YearMonth
 import com.iji.app.ui.util.sharedMainViewModel
@@ -168,25 +169,14 @@ fun CalendarScreen(
             title = "日历",
             largeTitle = "日历",
             endAction = { backdropAlpha, shadowAlpha ->
-                // 已在今天不显示；浏览过去月用 JumpNext(«)、未来月用 JumpPrevious(»)，点击都回到今天。
-                // 按钮样式与顶栏「我的」按钮同款：44dp 液态玻璃圆钮，图标浅色主题下为黑色
-                val currentMonth = YearMonth.from(today)
-                val backToToday = {
-                    selectedDate = LocalDate.now()
-                    viewModel.backToThisMonth()
-                }
-                when {
-                    selectedMonth.isBefore(currentMonth) -> LiquidTopBarButton(
-                        onClick = backToToday,
-                        icon = IjiIcons.JumpNext,
-                        contentDescription = "回到今天",
-                        backdrop = topBarBackdrop,
-                        backdropAlpha = backdropAlpha,
-                        shadowAlpha = shadowAlpha,
-                    )
-                    selectedMonth.isAfter(currentMonth) -> LiquidTopBarButton(
-                        onClick = backToToday,
-                        icon = IjiIcons.JumpPrevious,
+                // 翻离本月才出现（本月不占位）；图标不区分浏览方向，点击即回到今天
+                if (selectedMonth != YearMonth.from(today)) {
+                    LiquidTopBarButton(
+                        onClick = {
+                            selectedDate = LocalDate.now()
+                            viewModel.backToThisMonth()
+                        },
+                        icon = MiuixIcons.Reset,
                         contentDescription = "回到今天",
                         backdrop = topBarBackdrop,
                         backdropAlpha = backdropAlpha,

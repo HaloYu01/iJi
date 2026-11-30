@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,6 +59,24 @@ object AccountCatalog {
     private fun fallbackOf(key: String): Meta = Meta(key, key, 0xFF9CA3AF, key.take(1))
 }
 
+/**
+ * 账户名 → 真实 iconKey 的进程级快照。
+ *
+ * 账单只存账户**名字**，而图标素材按 iconKey 命名：账户改名、或名字≠图标名
+ * （「我的工资卡」选了招商银行图标）后，拿名字找素材必然落空、退化成灰底首字。
+ * 由 MainViewModel 持续订阅账户表维护；[AccountIconImage] 先用它换出 iconKey 再解析。
+ */
+object AccountIconKeys {
+    private val keys = mutableStateOf<Map<String, String>>(emptyMap())
+
+    fun update(accounts: List<com.iji.app.data.model.Account>) {
+        keys.value = accounts.associate { it.name to it.iconKey.ifBlank { it.name } }
+    }
+
+    /** 不是已知账户名（本身就是 iconKey / 旧英文 key）时原样返回 */
+    fun iconKeyOf(name: String): String = keys.value[name] ?: name
+}
+
 /** 账户圆形图标：微信为气泡图形，其余为品牌色圆底 + 白色简称 */
 @Composable
 fun AccountIcon(
@@ -81,6 +100,7 @@ fun AccountIcon(
                 color = Color.White,
                 fontWeight = FontWeight.Bold,
                 fontSize = (size * 0.42f).value.sp,
+                style = glyphBadgeStyle(),
             )
         }
     }

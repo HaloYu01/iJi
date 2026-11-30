@@ -39,8 +39,8 @@ android {
         targetSdk = 36
         // 版本口径：versionName 与 AboutData.changelogData 的第一条必须对应；
         // 发布日期只记在更新日志里，页面通过 changelogOf(versionName) 取，不另设常量。
-        versionCode = 7
-        versionName = "1.0.4"
+        versionCode = 8
+        versionName = "1.0.5"
     }
 
     signingConfigs {

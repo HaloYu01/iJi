@@ -29,13 +29,23 @@ data class ChangelogEntry(
 /** 更新日志：由新到旧。第一条必须对应当前 versionName（见 [changelogOf]）。 */
 val changelogData: List<ChangelogEntry> = listOf(
     ChangelogEntry(
+        version = "v1.0.5",
+        date = "2026-11-30",
+        items = listOf(
+            "日历页回到今天的按钮改为统一的刷新图标",
+            "自定义的账户图标不会再显示成灰底文字",
+            "修复预测返回按钮失效问题",
+            "优化部分页面ui",
+        ),
+    ),
+    ChangelogEntry(
         version = "v1.0.4",
         date = "2026-11-30",
         items = listOf(
             "开启自动记账总闸前加入自检弹窗",
             "重构账单详情页面，优化编辑的便捷程度",
             "每日收/支标注改为 +/- 符号",
-            "周开始日新增周六选项，日历、统计与周预算同步生效",
+            "周开始日新增周六选项，全局同步生效",
             "导入账单支持多种类型",
             "修复黑暗模式下部分显示异常问题",
             "优化分段选择器动画特效",
@@ -150,7 +160,7 @@ data class LicenseGroup(
 val thanksData: List<OpenSourceItem> = listOf(
     OpenSourceItem(
         name = "NexioSchedule",
-        author = "Haooz (HaoZai000)",
+        author = "HaoZai000",
         url = "https://github.com/HaoZai000/NexioSchedule",
     ),
     OpenSourceItem(
@@ -159,7 +169,7 @@ val thanksData: List<OpenSourceItem> = listOf(
         url = "https://github.com/badnng/Hyper-pick-up-code",
     ),
     OpenSourceItem(
-        name = "Maling-Island（码灵属）",
+        name = "Maling-Island",
         author = "SiberiaApp",
         url = "https://github.com/SiberiaApp/Maling-Island",
     ),
@@ -167,6 +177,11 @@ val thanksData: List<OpenSourceItem> = listOf(
         name = "AutoAccounting",
         author = "AutoAccountingOrg",
         url = "https://github.com/AutoAccountingOrg/AutoAccounting",
+    ),
+    OpenSourceItem(
+        name = "qianji-yike-port",
+        author = "suiren0219",
+        url = "https://github.com/suiren0219/qianji-yike-port/releases/tag/research-4.5.5-20261114",
     ),
     OpenSourceItem(
         name = "Miuix",
