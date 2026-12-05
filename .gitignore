@@ -4,6 +4,7 @@ build/
 app/build/
 app/release/
 .kotlin/
+.gradle-home-tmp/
 /local.properties
 
 # ── IDE ──
@@ -13,9 +14,12 @@ app/release/
 
 # ── 本机工具与临时产物（不要进版本库）──
 .codebuddy/
+.codeartsdoer/
+.screenshots/
 .zcode/
 _harness_out/
 _parser_harness.java
+*.log
 build_log_*.txt
 fix_nl.py
 fix_prefill.py
