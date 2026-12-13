@@ -37,4 +37,6 @@ data class TransactionDraft(
     val counterpartyOrg: String,
     /** 当天的第几分钟；-1 = 只记到天（用户没动过分选择器） */
     val minuteOfDay: Int = -1,
+    /** 转账手续费（分，正数）；仅转账有语义，从转出账户额外扣除 */
+    val feeCents: Long = 0L,
 )

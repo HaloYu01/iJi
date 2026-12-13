@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import com.iji.app.ui.util.isAppDarkTheme
 import kotlinx.coroutines.delay
@@ -29,25 +30,29 @@ import kotlin.time.Duration.Companion.milliseconds
  * @param isFullSize true → 光晕作用区为容器高度的 80%；false → 50%
  * @param effectBackground 总开关，false 时只画底色
  * @param alpha 特效不透明度（0 时完全不画），通常由页面滚动进度驱动做淡出
+ * @param surfaceColor 覆盖底色：引导页等固定浅色页不读主题背景色时传入
+ * @param preset 覆盖光效配色（只换 colors/pointOffset；points/light/saturate 仍随深浅色与平板档）
  */
 @SuppressLint("ConfigurationScreenWidthHeight")
 @Composable
-fun GlowBackground(
+internal fun GlowBackground(
     dynamicBackground: Boolean,
     modifier: Modifier = Modifier,
     bgModifier: Modifier = Modifier,
     isFullSize: Boolean = false,
     effectBackground: Boolean = true,
     alpha: () -> Float = { 1f },
+    surfaceColor: Color? = null,
+    preset: GlowConfig.Config? = null,
     content: @Composable (BoxScope.() -> Unit),
 ) {
     Box(modifier = modifier) {
-        val surface = MaterialTheme.colorScheme.background
+        val surface = surfaceColor ?: MaterialTheme.colorScheme.background
         val isDarkTheme = isAppDarkTheme()
         val config = LocalConfiguration.current
         val isTablet = config.screenWidthDp >= 600
         val painter = remember { GlowPainter() }
-        val preset = remember(isDarkTheme, isTablet) { GlowConfig.get(isDarkTheme, isTablet) }
+        val preset = preset ?: remember(isDarkTheme, isTablet) { GlowConfig.get(isDarkTheme, isTablet) }
         val colorStage = remember { Animatable(0f) }
 
         // 颜色阶段推进：每 (colorInterpPeriod × 500ms) 前进一阶，由 spring 平滑过渡

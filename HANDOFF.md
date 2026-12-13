@@ -1,6 +1,12 @@
 # i记（iji-android）交接文档
 
-> **单一权威文档 · 最后更新 2026-11-30**
+> **单一权威文档 · 最后更新 2026-12-14**
+> 本轮（12-13）：**诊断日志改为按需录制 + 自动崩溃记录**——普通事件默认不落盘，仅用户点「开始记录」后写入，录制状态跨进程保持；每次录制独立成一条记录（最多留 8 条），列表可展开预览、复制、分享、删除；新增 `filesDir/diag/crash.log`，未捕获异常同步记录版本、设备、系统、线程与堆栈并交还原崩溃处理器。入口在「我的 → 关于应用 → 诊断日志」，顶栏不设刷新按钮（进页与回前台自动重读），日志不分类。金额、商户名、账户名等敏感内容仍不落盘；AutoDiag、自动记账规则与保活链路未动。见 **§8.9**。
+> 本轮（12-13，换语言）：**非 APK 侧三处改 TypeScript / Python**——管理台 `admin.html` 转为 `admin-src`（`admin.ts` + 模板 + `tsc` 注入，产物仍是单文件）；更新 Worker 的 `worker.js` 改 `worker.ts`（wrangler 与 smoke test 直接读 TS）；`generate_icons.py` 去掉写死绝对路径、按密度区分前景/传统图标尺寸并新增 `--check`。三处都不进 APK 构建、不增大安装包。见 **§8.11**。
+> 本轮（12-13，管理台）：发布前 Diff、体检、未发布标记、版本历史与回滚、赞赏统计、排期排序折叠、公告归档已补齐；运维细节见本地 `remote-config/控制台维护.md`（不入库）。
+> 本轮（12-12，管理台）：登录态改为会话级，控制台结构与视觉重设计；细节见本地控制台文档。
+> 本轮（12-12）：**远程配置托管接线 Gitee raw + 排期与开发进度下发**——查明原 `iJi-release` 仓库此前已被删除（App 的 Gitee 更新源一直 404 成死链），经 Gitee 插件重建同名仓库、raw 直链填进 `RemoteConfigFetcher.ENDPOINT`；用户已把仓库改公开并上传 `remote-config/config.json`（匿名直链 200 实测通过）。新增「排期与开发进度」子页（更新页入口，内容来自 `roadmap` 块，见 §9.2.2）。**待办（用户侧一步）：管理台已加排期编辑区并复发布，重新生成 JSON 覆盖 Gitee 上的 config.json**（当前线上是旧版，缺 roadmap 块，排期页如实显示未下发）。检查更新模块逻辑未动。
+> 本轮（12-11）：**云端远程配置客户端落地**——新增 `com.iji.app.remote`、赞赏页双数据源、公告启动弹窗（实施记录见 §9.2.2）；管理台 admin.html 已发布在线版。检查更新模块逻辑未动（本轮仅恢复 Gitee 源指向）。
 > 本轮（11-30）：**修复资产改名后账单不同步**——账户名是账单/周期规则/模板/自动记账映射的引用键，改名原先只写 accounts 行。现 `AccountDao.updateWithRenameCascade` 单事务级联 transactions.account / transferToAccount / splits（JSON 精确匹配重写，见 `SplitsRename.kt`）/ recurring_rules.account；模板与自动记账映射由 `MainViewModel.migrateAccountNameReferences` 迁移。新增 SplitsRenameTest 7 例；模拟器端到端验证改名后账单标签、本月收支、删除回滚余额均正确。FormattersTest 10 例失败为存量问题（货币符号，与 AutoAssetMatcherTest/AboutDataTest 同类）。
 > 本轮（11-30）：**修复账单页资产图标**——账单行 / 记一笔 / 模板按账户**名**查素材，改名或「名字≠图标名」的账户会退化成灰底首字（资产页却显示正确 logo）。新增 `AccountIconKeys`（账户名→iconKey 快照，MainViewModel 持续订阅账户表维护），`AccountIconImage` 统一先换出真实 iconKey 再解析。另修 `AccountIcon` 文字徽标沉底：继承的 bodyMedium 行高 20sp 远大于徽标字号，现去掉 fontPadding 并裁掉行高富余。模拟器截图验证两项均通过；单测结果与改动前一致。
 > 本轮（11-30）：**文字徽标居中统一到所有圆底首字**——把上条的徽标样式抽成 `GlyphBadge.kt` 的 `glyphBadgeStyle()`，`AccountIcon`、`IconLoader.IconInitial`（分类无素材时的首字徽标）、`AboutScreen` 应用图标兜底三处统一调用。实测：分类宫格 40dp / 账单行 42dp 字号大、行高富余小，新旧包本来就居中（墨迹中心偏移均 -0.5px）；差异只在 16dp（记账规则行）这种字号≈6sp 的小徽标：旧包沉底 +10.5px（≈4dp），新包 -0.5px。存量问题待处理：删除分类确认框在模拟器上卡在「正在统计受影响的账单…」（`categoryUsage` 返回 null → 确认键禁用），本轮未改。
@@ -15,11 +21,11 @@
 
 | 项 | 现状 |
 |---|---|
-| 版本 | `1.0.0`（versionCode 4） |
+| 版本 | `1.0.6`（versionCode 9） |
 | 形态 | 单 Activity + Compose；四 tab（账本 / 资产 / 日历 / 统计）+ 记一笔悬浮面板 + 右上「我的」 |
 | 风格 | Miuix（HyperOS）+ Material3；主色 `#2177E8`，收入绿 `#34C759` |
-| 数据 | Room **v24**（7 张表）+ SharedPreferences + DataStore |
-| 质量 | 可编译 / 可安装 / 可运行；**256 个单测 / 28 个测试类全绿**；`assembleDebug` / `assembleRelease` 通过 |
+| 数据 | Room **v30**（7 张表）+ SharedPreferences + DataStore |
+| 质量 | 可编译 / 可安装 / 可运行；**482 个单测 / 50 个测试类**（11 失败 = 既有基线：FormattersTest 10 + AutoAssetMatcherTest 1）；`assembleDebug` / `assembleRelease` 通过 |
 | 走查 | 模拟器多轮通过；真机（Android 16）备份链路本轮已过，剩余专项见 §9.1 |
 
 已落地：多账本、多币种（账本级，只换符号不换算）、分类自由增删改排序、预算与提醒、周期账单、模板、应收垫付、标签、附件、应用锁、CSV 导入导出、JSON 全量/配置备份、WebDAV 网盘、自动备份、AI 记账、截屏批量导入、Shizuku 与无障碍识屏、支付通知记账、小米超级岛。
@@ -131,7 +137,7 @@ app/src/main/java/com/iji/app/
 │                              # ScreenshotBillParser、LocalOcrEngine、AiSummaryService
 ├── accessibility/             # 支付通知解析与过滤、无障碍截屏、识屏流程、音量键服务
 ├── backup/                    # BackupManager / ConfigBackup / WebDavClient / CloudBackupManager / AutoBackupWorker
-├── budget/  reminder/  update/  lock/  shizuku/
+├── budget/  reminder/  update/  remote/  lock/  shizuku/
 └── ui/
     ├── AppRoot.kt             # Routes + NavHost + 底部四 tab + 记一笔圆钮 + ImmersiveRoutes
     ├── nav/ theme/ util/
@@ -141,7 +147,7 @@ app/src/main/java/com/iji/app/
     └── mine/                  # 我的 + 设置子页（30+ 文件，统一 MineSubPage）
 ```
 
-测试在 `app/src/test/java/com/iji/app/`（23 个纯 JVM 测试类）。
+测试在 `app/src/test/java/com/iji/app/`（48 个纯 JVM 测试类）。
 
 ## 5. 功能与页面
 
@@ -149,11 +155,11 @@ app/src/main/java/com/iji/app/
 |---|---|
 | 首页账本 | 月度卡片、按天分组、点行进详情、多选（导出/删除）、逐行滑动（右滑编辑）、折叠顶栏 + AGSL 模糊 + 日头吸顶、四种空态 |
 | 记一笔 | 支出 / 收入 / 转账（双账户）、组合付款、优惠、报销与未对账、标签、附件、四则运算键盘、保存再记、模板、AI 预填、**退出即存草稿** |
-| 资产 | 账户增删改（品牌图标 + 实时校验 + 未保存确认）、净资产/总资产/负债、借贷记录、对账与报销列、按分类分组 |
+| 资产 | 账户增删改（品牌图标 + 实时校验 + 未保存确认）、净资产/总资产/负债、借入/借出/报销 三卡一行、对账（账户详情）、报销核销页（待收回核销）、按分类分组 |
 | 日历 | 卡片化、横滑切月、固定 6 行、选中=主色实心 / 今天=描边 / 相邻月淡显可点、每日账单 |
 | 统计 | 维度切换（周/月/年）、分类构成（一级/细分）、趋势图、预算进度、分类下钻、AI 小结 |
-| 我的 | 6 组：记账（分类/账本/标签/模板）、预算与账单（预算/周期账单/应收·垫付）、自动化（自动记账/AI 记账）、数据与备份（数据与备份 / 账单导入/导出 两行）、偏好（偏好设置/密码保护）、关于（新手教程/关于应用） |
-| 偏好设置 | **5 组**：外观 / 提醒 / 超级岛 / 时间 / 动效与手感；主题用滚轮、通知样式在「提醒」组 |
+| 我的 | 6 组：记账（分类/账本/标签/模板）、预算与账单（预算/周期账单）、自动化（自动记账/AI 记账）、数据与备份（数据与备份 / 账单导入/导出 两行）、偏好（偏好设置/密码保护）、关于（新手教程/关于应用） |
+| 偏好设置 | **3 组**：外观与手感 / 通知 / 时间；主题/开关颜色/周开始日走行旁 LiquidGlass 面板；通知组对齐 Nexio 课程提醒样张——记账提醒独占一卡、提醒时间随开关成卡、通知样式三选一（普通 / 实况 / 超级岛）+ 岛子项一卡、Shizuku 就绪绿字、试发沉为底部悬浮胶囊钮（文案随样式） |
 | 数据能力 | CSV 导出（UTF-8 BOM、14 列含币种，入口在账单导入/导出页）、全量/配置 JSON、自动备份、截图与 CSV 批量导入、多币种（只换符号）、导入批次可撤销/重放/单条删除记录（删除只删历史行，不动账单与余额）、图片识别用 AI 单开关（开=跳过本机 OCR 直发视觉模型、失败自动回落本地 OCR；关=纯本地 OCR） |
 | 数据与备份 | 三入口：导出数据备份（全量/配置，下载目录或自选）、将备份的导入（自动识别全量/流水/配置，先预览再确认）、网盘备份（目录 + 内容 + 就地状态）；账单 CSV 导入/导出统一在「我的 → 数据与备份 → 账单导入/导出」 |
 
@@ -263,7 +269,7 @@ app/src/main/java/com/iji/app/
 
 ### 8.2 超级岛与实时通知
 
-通知有两条路径：**小米超级岛** / **原生实时通知**（机型不支持时回落普通通知）。样式开关在「偏好设置 → 提醒 → 通知样式」；「超级岛」分组下另有预算、截屏结果、识屏过程、周期账单、展开光效 5 个开关。
+通知有三条路径，由「偏好设置 → 通知 → 通知样式」三选一（键 `notification_style`，老布尔键 `super_island_enabled` 读时迁移）：**小米超级岛**（岛回落实况）/ **原生实况通知**（Android 15+ 实况卡，其余普通通知）/ **普通通知**（不请求实况渲染）。选岛时组内展 Shizuku 状态与展开光效；试发沉为底部悬浮胶囊钮。
 
 **协议代数**（真机踩坑的核心）：
 
@@ -391,6 +397,45 @@ app/src/main/java/com/iji/app/
 | 验证 | `assembleDebug` / `assembleRelease` ✓、256 单测 ✓、**`lintDebug` 0 error** ✓、release badging = `com.haloyu.iji` v5 1.0.1、签名指纹不变 ✓ |
 | 历史 lint 清零 | 上一版遗留的 10 个 error 全部修掉：3×notify 收口为 `postSafely`（权限检查+唯一豁免点）、TileService 加 `StartActivityAndCollapseDeprecated` 豁免（PendingIntent 重载是 34+）、`topTabIndex` 提取并豁免 RestrictedApi（公开 API 无整栈能力）、时间格式改读 `LocalConfiguration.current.locales`、AboutScreen 应用名改 `stringResource` / 图标提取 `appIconBitmap`、底栏容器 BoxWithConstraints→Box、预览 VM 改 `viewModel {}` 工厂 |
 
+### 8.9 诊断日志：手动录制 + 自动崩溃记录（2026-12-13）
+
+与全自动记账专用的 `AutoDiag`（§8.1，日志量大带节点 dump）并存。普通事件按需录制，崩溃独立自动记录。
+
+| 项 | 口径 |
+|---|---|
+| 手动录制 | `com/iji/app/diag/AppDiag.kt`：默认不写普通事件；`startRecording()` / `stopRecording()` 控制，状态存 SharedPreferences（`diag_recording`）并同步 commit，开始录制后即使崩溃重启也能续录。**一次录制一条记录**：`filesDir/diag/rec-<startMillis>.log`，开录即写文件头（版本/设备/Android），最多保留 20 条（开录时裁旧）；单条 96K 字符滚动，`Mutex` 串行 append |
+| 自动崩溃 | `IjiApplication.onCreate` 在其他初始化前调用 `installCrashHandler()`；未捕获 Java/Kotlin 异常同步写入 `filesDir/diag/crash.log`（256K 字符滚动），含时间、应用版本、设备、Android/API、线程与堆栈，然后交还原 handler；不受录制开关影响。原生崩溃不在该机制覆盖范围内 |
+| 埋点 | 备份：`BackupManager.writeBackup / restoreSnapshot / readSnapshot / decodeSnapshot`；网盘：`CloudBackupManager.uploadNow / downloadSnapshot`；自动备份：`AutoBackupWorker.doWork`；AI：`AiBookkeepingService.chat`（只记成败与耗时，不落原文）；更新：`UpdateFlow.runCheck`；导入：`ImportHistoryRepository.record`；应用启动与开始/停止录制。统一单参 `AppDiag.log(message)`，文案自带语境前缀，无分类体系 |
+| 脱敏红线 | 只记「事件 + 结果 + 计数/耗时/错误类型」；金额、商户名、账户名、备份原文、AI 提示词一律不进日志 |
+| 页面 | `ui/mine/DiagLogScreen.kt`：录制卡（呼吸状态点 + 录制中每秒实时计时/条数 + 主按钮）+「录制记录」列表（点开预览、复制、分享、删除，展开收起带 `animateContentSize` 动画，操作为淡色药丸按钮，录制中那条带绿点「录制中」小标）+「崩溃记录」（副标题给最近崩溃时刻与次数，展开复制、清空；删除/清空二次确认）。分享走 `FileProvider`（`${applicationId}.fileprovider`）分享 `cache/share/` 友好名副本；顶栏不放刷新按钮，进页 / 回前台自动重读；读取走 IO 线程（`AppDiag.snapshot()`，含 `lastCrashAt`）。入口为「我的 → 关于应用 → 诊断日志」（`AboutScreen.onNavigateDiag`，无尾注文字），路由 `diag_log` 已登记 `ImmersiveRoutes` |
+| 验证 | `AppDiagFormatTest` 11 例（行格式、三档裁剪、`eventCountOf`、`endAtOf` 两例、崩溃报告格式、`crashCountOf`、`lastCrashAtOf`）；`compileDebugKotlin` 与 `compileDebugUnitTestKotlin` 通过；全量单测 478 例 12 失败＝改动前既有基线（`FormattersTest` 10 + `AutoAssetMatcherTest` 1 + `AboutDataTest` 1）。真机走查（录制中断、分享面板、崩溃落盘）仍待做 |
+
+### 8.10 三处定时任务改为闹钟触发（2026-12-13）
+
+**问题**：提醒、预算巡检、周期记账都只有打开 App 才跑。根因是它们用 `PeriodicWorkRequest` / 启动即执行，周期任务的执行时刻由系统作业调度器决定；HyperOS 会把它压到「用户打开应用」或待机维护窗口，从不按设定时刻跑。
+
+| 项 | 口径 |
+|---|---|
+| 公共实现 | 新增 `alarm/DailyAlarm.kt`：`AlarmManager` 一次性闹钟，`setExactAndAllowWhileIdle`（Doze 也放行）；同 requestCode 的 PendingIntent 覆盖旧闹钟，不叠加；无精确权限时回落 `setAndAllowWhileIdle` |
+| 记账提醒 | `reminder/ReminderAlarm.kt`（请求码 7201）+ `ReminderAlarmReceiver`：到点 `goAsync` + IO 查库发通知，发完/跳过后排下一天；`RecordReminder` 负责「当天没记才发 + 当日去重」；`ReminderWorker` 仅兜底 |
+| 预算巡检 | `budget/BudgetAlarm.kt`（09:00，请求码 7301）+ `BudgetAlarmReceiver` + `BudgetCheckRunner`（与 `BudgetCheckWorker` 共用主体）；`BudgetAlertScheduler` 同时维护闹钟与兜底 Worker |
+| 周期记账 | 新增 `recurring/`：`RecurringAlarm`（09:05，请求码 7401）、`RecurringAlarmReceiver`、`RecurringRunner`。落库统一走 `writeTransaction`（余额联动 + 预算检查与界面记账同一套），先写账再推进 `nextRunDate`，进程内 `Mutex` 防闹钟与开 App 同时触发重复记账 |
+| VM 收口 | `MainViewModel.processRecurringRules()` 改为调用 `RecurringRunner` 并重载规则；`runRecurringRuleNow` 先把 `nextRunDate` 落库再执行。**「立即执行」与后台闹钟只有一份实现** |
+| 重排 | 三个 Receiver 都接 `BOOT_COMPLETED` / `MY_PACKAGE_REPLACED` / `TIME_SET` / `TIMEZONE_CHANGED` / `QUICKBOOT_POWERON`（闹钟不跨重启保存）；`IjiApplication` 在 IO 里重排周期记账闹钟 |
+| 权限 | `AndroidManifest.xml` 增 `SCHEDULE_EXACT_ALARM`；偏好设置「提醒时间」下方在未授权时多出一行「允许「闹钟与提醒」」直达授权页（ON_RESUME 重查） |
+| 验证 | `ReminderAlarmTest` 4 例（当天/次日/恰好整点/越界钳制）；全量单测 482 例 12 失败＝既有基线。真机需验：关闭 App 后到点响、重启后仍响、周期规则在后台落库且只记一笔、未授权时窗口闹钟 |
+
+### 8.11 非 APK 侧三处改 TypeScript / Python（2026-12-13）
+
+**边界**：只动管理台、更新 Worker、图标脚本，不碰 APK 构建，**不新增任何打包进 APK 的依赖**；三处产物体积不变，管理台仍是单文件 HTML。
+
+| 项 | 口径 |
+|---|---|
+| 管理台 | `remote-config/admin.html` 改为构建产物（`admin-src` + tsc 注入，仍是单文件）；构建与运维细节见本地 `remote-config/控制台维护.md`（不入库） |
+| 更新 Worker | `tools/update-worker/worker.js` → `worker.ts`（`Env` / `GithubRelease` / `FeedMeta` 类型），`wrangler.toml` 的 `main` 与 `smoke-test.mjs` 的 import 同步改 `.ts`；Node 22.18+ 与 wrangler 都直接吃 TS，无需构建步骤。离线 smoke test 全过（含 502 失败路径） |
+| 图标脚本 | 根 `generate_icons.py`：路径改按脚本所在仓库解析（原写死 `Y:\iji-android`，换机器必坏）；区分自适应前景（108/162/216/324/432）与传统图标（48/72/96/144/192）两套尺寸；新增 `--check`（只校验尺寸与齐备，不写文件）与 `--source` / `--res` 参数 |
+| 刻意不做 | 账单导入不换语言：`XSSFWorkbook` 是 DOM 模型，整本载入内存才是瓶颈，真正该换的是 SAX 流式（`XSSFReader`）而非语言；统计聚合 / CSV / 备份加密换 Rust 均为负收益；任何 native 方案（OpenCV、PaddleOCR、Rust）都会增大 APK，已排除 |
+
 ## 9. 待办与已知限制
 
 ### 9.1 真机走查（模拟器已过）
@@ -401,22 +446,55 @@ app/src/main/java/com/iji/app/
 4. **本轮一键授权（§8.6）真机专项**：设备未连接，全部挂起。需验：Shizuku 写 `Settings.Secure` 在 HyperOS 上是否生效、音量键绑定→解除是否完整恢复、`requestAddTileService` 返回结果码与磁贴点击分流、无障碍一键开启/撤销后系统开关与服务连接状态、下拉菜单在深色 + 大字号下不溢出且无自捕获 SIGSEGV、分享图片冷启动链路。
 5. **分享图片 → 临时图立刻删**：adb 侧 `ACTION_SEND` 拿不到 MediaStore URI 授权（应用未声明 `READ_MEDIA_IMAGES`，只靠调用方 grant），分享根本没被接收。需手动从相册/微信分享一次，再用 debug 包 `run-as com.iji.app ls cache` 确认 `shared_receipt_*` 已删。
 6. **旧格式（版本 1）`.ijbak` 真机还原**：需要一份升级前写下的备份；密钥不可导出、外部造不出来。目前兼容分支只有单测覆盖。
+7. **引导 Nexio 化专项（§9.2.1，2026-12-02 收工待验）**：①清数据冷启动走「欢迎页（前进钮）→ 协议页（勾选才能继续、同意落盘）→ 5 步 → 完成」全流程，流光背景与头图编排动画流畅度；②协议页「继续」后杀进程重进不重复弹协议页；③协议页点《i记隐私政策》推入全文、黑幕/返回键关闭；④撤回同意（我的→关于→政策全文末尾撤回）后退出、冷启动重新进引导从协议页开始；⑤重配模式（引导教程页底部入口）不出现欢迎/协议页、取消不写盘；⑥宽屏（≥600dp）限宽 640dp 居中与按钮悬浮观感；⑦深色主题下引导仍为浅色、状态栏图标为深色。
 
 ### 9.2 C 类空白领域（未开工）
 
 云同步/多设备（WebDAV 已有，S3 无 SDK）、Excel/PDF 导出（无依赖）、桌面小部件（无 Glance）、多语言（只有 `values/`）、自定义主题色、共享账本/AA 分账。
 
-已完成、不再属于 C 类：**隐私政策同意门禁**、**高级筛选**（范围 / 类型 / 金额区间 / 日期区间 / 分类）、CSV 导出、多币种。
+已完成、不再属于 C 类：**隐私同意门禁**（2026-12-02 已并入引导的协议与声明页，见 §9.2.1）、**高级筛选**（范围 / 类型 / 金额区间 / 日期区间 / 分类）、CSV 导出、多币种、**云端远程配置**（2026-12-12 已上线：赞赏 + 公告 + 排期与开发进度下发，见 §9.2.2）。
 
-#### 9.2.1 开局引导配置页（2026-11-11）
+#### 9.2.1 开局引导 Nexio 化全面重构（2026-12-01~02）
 
-- 流程：首次同意隐私 → 5 步引导（个性化 / 记账口径 / AI 服务 / 权限 / 提醒）→ 完成或跳过 → 主页。「引导教程」页底部「重新配置引导」→ 同一向导的重配模式 → 完成覆盖现有配置并回主页、取消回教程页。全程不重启 App、不触发应用锁、不配置 PIN。
-- 返回逻辑：系统返回键只回到进入引导前的上一个页面（重配 → 引导教程页；首启的上一页是已同意的隐私政策页，故只消费返回事件，退出用右上角「跳过」），不在向导内部倒退；底部「上一步」从第 2 步起可用（第一页没有）。第 4 步的权限项直接调系统开关、不离开向导，`step` 与草稿都走 `rememberSaveable`（含 `OnboardingDraftSaver`），从设置页返回或进程重建都停在原步骤。
-- 标记 `onboarding_state` 三态：0 存量用户 / 未同意隐私（不打扰）、1 待引导（只在同意隐私时写入，同意后被杀进程仍能兜住）、2 完成或跳过。政策版本升级后重新同意隐私不会重复弹引导。
-- 首启用 NavHost 的 `startDestination` 条件化（隐私门禁时 NavController 尚不存在），非 tab 路由自动隐藏底栏；`ImmersiveRoutes` 已登记两个引导路由，页面自吃 `statusBarsPadding()`。通知冷启动 pendingRoute 在引导放行后才消费。
-- 视觉：固定纯白底 / 黑字 / 主色蓝，不跟随主题；顶栏只有 5 段短横条推进、零文字。主题与字号只做页内预览，点「完成」才写 `ThemeState` / `FontScaleState`。第 1 步主题是一行三张卡片（缩略图与文字同卡），字号为 12–24sp 滑块（1sp 一档）；AI Key 始终掩码，右侧「✕」清除。
-- `OnboardingApplier.apply` 一次性提交草稿：主题、字号、昵称头像、记账口径、币种（Room 写完再放行 + `CurrencyDisplay`）、AI 全套、提醒排期。权限不进草稿，向导第 4 步复用 `PermissionCheckScreen.detectPermissions` 显示就绪度，点某项直接走共享的 `runPermissionAction`（与权限页同一份跳转 / 回落链），不再跳权限检验页；权限页本身保留首次说明卡与「查看说明」入口。
-- 验证：`compileDebugKotlin` / `compileDebugUnitTestKotlin` 通过，lint 0；**真机走查待设备接入**（新装完成 / 跳过 / 同意后被杀重进 / 重配覆盖 / 深色模式下白底与状态栏图标）。
+参考 HaoZai000/NexioSchedule 的 oobe（GitHub 源码直读 + 用户三张截图），对引导做全面重构；**只借鉴交互结构与动画思路，配色数值按本项目主色独立推导**（NexioSchedule 是 AGPL-3.0，本项目闭源）。
+
+- 流程（Nexio OOBE 同构）：**开屏欢迎页**（流光底 + 图标白卡 `ic_iji_logo` + 应用名深蓝 `#2F4EA0` + 圆形玻璃前进钮）→ **协议与声明页**（圆 checkbox 同意行，未勾选禁用「继续」；点继续才写隐私同意标记）→ 5 步配置 → 完成页「一切就绪」。
+- **独立隐私门禁已撤销**：`PrivacyConsentScreen.kt` 已删除，`AppRoot` 门禁块移除。`startDestination` 口径 = 未同意当前版本政策（首装/政策版本升级/撤回同意）或 `ONBOARDING_PENDING` → 进引导；同意在引导内的协议页完成。存量用户（已同意 + FRESH）维持直接进主页。**撤回同意后重进 = 完整重走引导（含协议页）**。
+- 政策全文在引导层内**从右推入就地展开**（黑幕压暗 + 下层独占命中 `awaitFirstDown` 占位，不走宿主导航）。
+- 视觉：固定浅蓝流光底（复用 `GlowBackground`，AGSL 仅 Android 13+，`<33` 降级静态渐变+柔光圆）+ 白卡 + 黑字；步骤图标去徽章底、64dp 蓝色图标直接呈现；开关/步进/权限行主标题 17sp SemiBold；底部悬浮「继续」胶囊 `#6092F0` 蓝底白字（disabled 半透明），完成页白实底黑字+投影。
+- 动画：屏间交叉缩放模糊（旧页 1→0.98+blur 8dp+淡出、新页反向压上层，320ms）；头图三段编排（弹入→旋入→文字上浮）+表单 260ms 错峰；收尾内容层缩 0.8+模糊+淡出与 `OnboardingApplier` 落盘**并行**，双条件（finishAnimDone && finishIoDone）才切页；底色层不缩放驻留。
+- **删除**：分段进度条、右上「跳过」（Nexio 无此物；AI 步骤留空即纯本地）、底部「上一步」按钮（改顶栏左上 chevron 返回键）；跳过确认弹窗随之删除。重配模式（引导教程页「重新配置引导」）仍跳过开屏与协议页直达配置步骤，取消不写任何东西。
+- 工程要点：向导屏序用 `WizardPage` enum + `wizardPages(reconfigure, needsTerms)`；草稿 `OnboardingDraftSaver`、`OnboardingApplier`、权限检测链路均未动；`OnboardingStepMeta`/`OnboardingSteps` 定义在 `OnboardingWizardScreen.kt`（`OnboardingWizardSteps.kt` 只剩表单与组件）。
+- 验证：`compileDebugKotlin` / `compileDebugUnitTestKotlin` 通过，415 单测（12 失败 = 既有基线：FormattersTest 10 + AutoAssetMatcherTest + AboutDataTest）。**真机走查待设备接入**，专项见 §9.1 第 7 条。
+
+#### 9.2.2 云端远程配置：管理平台下发赞赏数据、公告与开发进度（2026-12-11 排期 · 2026-12-12 已上线）
+
+目标：赞赏开发者页内容（赞赏码 / 名单 / 累计汇总）、应用内公告与「排期与开发进度」页改为后端管理平台下发，App 不发版即可更新。**检查更新模块不动**：`UpdateChecker` 维持 GitHub + Gitee 双源 Release 现状，不纳入本期（§8.5 A4 口径不变）。
+
+| 模块 | 现状 | 目标 |
+|---|---|---|
+| 赞赏开发者 | 赞赏码 `R.drawable.donate_qr` 与名单 `DonationData.kt`（硬编码、不联网）都打进 APK，改任何一项 = 发版 | 赞赏码 / 名单由管理平台下发；拉取失败回落内置资源，离线可看。累计汇总只在管理台统计展示（2026-12-12 产品决策），App 端不显示汇总卡 |
+| 应用内公告 | 无公告机制，想通知用户只能等下一次发版 | 公告（id / 标题 / 正文 / 发布时间）由平台下发；有未读公告时启动弹一次（弹窗统一 `IjiDialog`，§7.2 第 4 条），按 id 记已读不再重复弹；拉取失败不展示、不阻塞主流程 |
+| 排期与开发进度 | 无此页，排期只写在 HANDOFF 里，用户看不到后续计划 | 更新页「相关」组新增「排期与开发进度」入口 → 子页（`MineSubPage` 规范）；条目（版本分组 / 标题 / 状态 / 说明）由平台 `roadmap` 块下发，状态四态（已发版 / 待发版 / 开发中 / 规划中，2026-12-12 定稿）；未下发如实提示，不内置假排期 |
+
+方案口径：
+- 服务端：轻量管理平台 + 单一版本化 JSON 配置接口（配置带 `schemaVersion`，内含赞赏数据、公告、开发进度三个数据块，将来加字段不破老客户端）；托管定为 **Gitee raw 直链**（`iJi-release` 公开仓库，2026-12-12 起），仓库内保留 `remote-config/` 模板与管理台源文件。
+- 客户端：新增 `com.iji.app.remote`（RemoteConfig：OkHttp 拉取，4 秒超时口径同 `UpdateChecker` → schema 校验 → 上次成功配置落盘 DataStore；拉取时机独立轻量——启动后台补一次 + 进赞赏页时，失败静默）；`DonationScreen` 数据源改「远端优先、内置兜底」；公告已读 id 列表落 DataStore。
+- 兜底红线（对齐 §7.3 第 19 条「不造假入口」）：拉不到就用内置默认、如实展示缓存时间，不写死「已同步 / 成功」；公告拉不到就不弹，不造空公告；配置接口故障不得影响任何记账主流程。
+- 隐私口径：只下发公开配置，不上传任何用户数据、不新增权限（INTERNET 已有）；功能上线时同步修订 README「没有自建服务器」的表述。
+- 明确不做：账号体系、**检查更新改源**（维持双源 Release）、配置里放敏感信息、公告历史列表页（本期只做最新一条弹窗展示）；新手教程文案、AI 预设厂商名单等扩展另立排期，不并入本期。
+
+阶段排期：① 管理平台 + 配置接口（赞赏数据 + 公告两个数据块）；② `DonationScreen` 接「远端优先、内置兜底」双数据源；③ 公告下发、启动弹窗与已读链路。
+
+**实施记录（2026-12-11 · 客户端已落地，平台待部署）**
+- 新增 `com.iji.app.remote`：`RemoteConfigModels`（schema v1 解析校验 + `DonationSourceResolver` 三级回落，均纯函数）、`RemoteConfigFetcher`（OkHttp，4 秒三超时口径同 `UpdateChecker`；**`ENDPOINT` 常量当前留空 = 不联网**）、`RemoteConfigStore`（进程级 StateFlow；DataStore 键 `remote_config_json` / `remote_config_fetched_at` / `announcement_read_ids`；Mutex 防启动与进页并发重复拉取，失败保留现状不清空）。
+- `SettingsRepository` 补 `getStringSet` / `setStringSet`（公告已读 id 集合）。
+- `DonationScreen`：远端名单 / 赞赏码优先，二维码用 Coil 加载远端 URL、失败回落内置 `donate_qr`；来源如实标注（「云端名单 · 同步于 …」/「上次同步 … · 暂未连上云端」/「内置名单（云端未下发或拉取失败）」）；空远端名单 = 管理端清空也如实生效，整块缺失才回落内置。
+- 公告链路：`AnnouncementHost`（`ui/mine/AnnouncementDialog.kt`）挂 AppRoot 与 `UpdateDialog` 同层——启动后台拉一次，未读公告用 `IjiDialog` 弹一次（引导 / 重配引导页不弹），确认与关闭都记已读，每次冷启动最多弹一条。
+- **排期与开发进度（2026-12-12 补）**：`RemoteConfigModels` 加 `RemoteRoadmapItem` / `RemoteRoadmap` / `RoadmapStatus`（**done / ready / doing / plan 四态**：已发版 / 待发版 / 开发中 / 规划中，`normalize` 宽松归一中文别名——「已完成 / 已上线」并入 done，未知回落 plan；标题空剔除，块缺 = 未下发）；新增 `RoadmapScreen`（更新页入口行「排期与开发进度」，进页即拉，卡片式条目 + 5 段进度条，段数按状态固定：plan 1 / doing 3 / ready 4 / done 5，状态色 done 绿 / ready 橙 `AppleOrange` / doing 主题色 / plan 灰；当日用户推翻行式自改为卡片版式）；`AppRoot` 登记 `Routes.DEV_ROADMAP`（常量 + `ImmersiveRoutes` + `ijiRoute`，路由注释 §5 同步）。
+- 管理台：功能、安全与本地构建说明已拆到本地 `remote-config/控制台维护.md`（已 gitignore，不上传 GitHub）；本文件不再展开运维细节。
+- **验证**：`compileDebugUnitTestKotlin` ✓；462 单测 / 48 类直跑 JUnitCore，12 失败 = 既有基线（FormattersTest 10 + AutoAssetMatcherTest + AboutDataTest），remote 包新增 16 例全绿。
+- **部署状态（2026-12-12）**：`ENDPOINT = https://gitee.com/HaloYu01/iJi-release/raw/master/remote-config/config.json`。更新流程 = 管理台「复制 JSON」→ Gitee 网页编辑该文件粘贴提交 → 立即生效（App 启动与进赞赏页自动拉取）。原 `iJi-release` 已被删除导致 App 的 Gitee 更新源长期 404（双源合并里一直只有 GitHub 一路在工作），本轮经 Gitee 插件重建同名仓库后恢复指向；**该仓库还没有 Release，下次发版记得在 Gitee 也发一份，Gitee 更新源才真正出数据**。用户已完成：仓库改公开 + 首次上传 config.json（匿名直链 200 实测）。**待办（用户侧一步）：线上文件是旧模板（无 roadmap 块）——打开管理台「生成预览 → 复制」，Gitee 网页编辑覆盖后，排期页即有数据。**
 
 ### 9.3 技术债
 
@@ -516,6 +594,18 @@ app/src/main/java/com/iji/app/
 - 症状「页面平推时底栏玻璃冻结在起始画面、页面落定后才更新一次」的根因**不是**录制节流，而是：**`invalidateDraw()` 在 draw 过程中调用不产生下一帧重绘**（模拟器实测：两次调用后 draw 链彻底停止，第二次请求后 0 次重放）。平推只改子页 graphicsLayer 位移、不会自行 invalidate 父节点 draw，因此依赖 invalidateDraw 续帧的逐帧录制（包括录屏背板最初的 `if (force) invalidateDraw()` 设计）从未真正生效过——玻璃一直只有「起点录一次 + 落定录一次」。
 - **修复（`AppRoot.kt`，采样层库已还原为团队版本）**：新增 `backdropFrameTick` snapshot state，平推窗口内用 `withFrameNanos` 循环逐帧写入（≤40 帧兜底）；`mustRecordBackdrop` 在 draw 作用域里读它——draw 阶段读 snapshot state = 订阅该 state，每帧写入即重放 draw（Compose 动画的标准失效管线，可靠）。实测：窗口内 40 帧 draw、20 次录制精确落在偶数帧（30fps），落定帧补录，链路无断点。
 - 经验教训：想强制 Compose 节点逐帧重绘，用「draw 阶段读每帧变化的 state」驱动，不要用 invalidateDraw 自续帧。
+
+### 9.10 分段选择器上滑固定与液态玻璃（2026-12-13 · 动画/玻璃线）
+
+统计页与分类管理页的分段选择器改为 Nexio 开发进度页同款交互：上滑钉在顶栏下全程不消失、随大标题让位收放（脚手架 `topBarContentInset` 同帧同步）、钉住后本体呈液态玻璃。
+
+- **统计页**：`TimeControlBar` 从 LazyColumn 首 item 摘出，画在 `IjiTopBar` 之后的固定层（`topBarContentInset` 让位）；`contentPadding top = ijiTopBarContentPadding() + 实测块高 + 12dp`；糊带加高 96dp（控制条两行更高，卡片白底被渐变洗白不可见）。
+- **分类管理**：`MineSubPage` 新增 `headerOverlay` 槽（Nexio `DocumentPageScaffold` 同款：画在顶栏/糊带之上、随大标题让位，入参为顶栏玻璃进度）；网格扩全高滚动，按实测分段高度让位。
+- **关键机制**：控件画在采样层**之外**才不会被糊带叠上自己的模糊影像（分类管理第一版分段在采样层内导致发虚，移入 `headerOverlay` 修复；中间试过加高糊带，折叠态把第一行网格图标上半截洗白，已撤销，勿再加回）。
+- **玻璃配方**（`IjiSegmentedRow` 新增 `backdrop` / `glassAlpha` 参数）：`drawBackdrop`（vibrancy+blur(8dp)+lens(6,36)）+ `edgeLight` + 55%/60% 染色，`layerBlock` 的 alpha 走 State 在绘制期读取、lambda 全 remember 固定防采样层重录；降级 = backdrop 为空或 `PerfState.reducedEffects`（纯色轨道不变，旧调用点零改动）。进度源 = `IjiTopBar` 新增 `onAlphaChanged` 透传 `CollapsibleTopBar` 玻璃弹簧值：MineSubPage 收进 `headerGlassAlpha` 传给 headerOverlay（glassOnCollapse=true，折叠点亮），统计页 `controlGlassAlpha` 同源点亮（内容滚动点亮）。
+- **明确不做**：资产页中段筛选（在总览/借贷卡之下，Nexio 固定层模式不适用，如要做适合 stickyHeader 滚到顶吸附，待用户确认）。
+- **验证**：`compileDebugUnitTestKotlin` ✓；462 单测 12 失败 = 既有基线。
+- **2026-12-13 追加（未滑动全白修复）**：`drawBackdrop` 会把 `layerBlock` 变成挂在整条链最前面的 `Modifier.graphicsLayer`——作用于整棵子树。玻璃直接挂分段本体链上时，`alpha=0` 会把滑块和标签一起隐藏，未滑动只剩白色空槽。修复 = 照 `LiquidTopBarButton` 的结构抽**独立空玻璃子层**（`matchParentSize` 满铺胶囊），滑块/标签平级画在玻璃上层；`padding(2.dp)` 从链上挪进内容层（`SegTrackInset` 常量），`trackWidthPx` 同步减 4dp。另：本轮遇到外部清空 `app/build` 后增量索引失真、测试编译报幻影 Unresolved reference——`gradlew --stop` + 删 `app/build` 全量重建即愈，别按源码问题排查。
 
 ## 10. 交接备注
 

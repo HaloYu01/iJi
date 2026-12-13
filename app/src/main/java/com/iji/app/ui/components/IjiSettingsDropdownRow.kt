@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.iji.app.ui.components.menu.LiquidGlassDropdownMenu
 import com.iji.app.ui.components.menu.LiquidGlassDropdownMenuItem
@@ -48,6 +49,11 @@ fun <T> IjiSettingsDropdownRow(
     subtitle: String? = null,
     enabled: Boolean = true,
     maxDropdownItems: Int = 5,
+    // 玻璃面板高度上限：非 null 且选项超高时面板内部滚动（如引导页 28 项的月开始日），
+    // null 保持「超过 maxDropdownItems 降级滚轮」的全局口径
+    maxPanelHeight: Dp? = null,
+    // 跟手滑选开关：引导页口径「滑动就是滚动、点按才选中」，透传给玻璃面板
+    dragSelectEnabled: Boolean = true,
     titleSuffix: (@Composable () -> Unit)? = null,
 ) {
     var pickerOpen by remember { mutableStateOf(false) }
@@ -56,7 +62,7 @@ fun <T> IjiSettingsDropdownRow(
     val hostOrigin = remember { mutableStateOf(Offset.Zero) }
     val fraction = remember { Animatable(0f) }
     val backdrop = LocalAppBackdrop.current
-    val useDropdown = options.size <= maxDropdownItems && backdrop != null
+    val useDropdown = backdrop != null && (maxPanelHeight != null || options.size <= maxDropdownItems)
 
     Box(
         modifier = modifier
@@ -75,8 +81,7 @@ fun <T> IjiSettingsDropdownRow(
             IjiSettingDropdownValue(
                 label(selected),
                 modifier = Modifier.graphicsLayer {
-                    // 一镜到底（与偏好设置页「主题颜色 / 周开始日」逐字同款）：
-                    // 行尾取值文字 + 上下双箭头随面板 fraction 向面板内部（左下）漂移淡出，
+                    // 一镜到底：行尾取值文字 + 上下双箭头随面板 fraction 向面板内部（左下）漂移淡出，
                     // 面板从行位置长出；收起时 iconK 更小 → 文字更早浮现，与容器回弹衔接。
                     val iconK = if (dropdownOpen) 2.5f else 1.7f
                     val p = (fraction.value * iconK).coerceIn(0f, 1f)
@@ -116,10 +121,11 @@ fun <T> IjiSettingsDropdownRow(
                     backdrop = backdrop!!,
                     fraction = fraction,
                     onDismiss = { dropdownOpen = false },
+                    maxPanelHeight = maxPanelHeight,
+                    dragSelectEnabled = dragSelectEnabled,
                     modifier = Modifier.graphicsLayer {
                         val b = anchorBounds.value
-                        // 与偏好设置页一致：控制盒右上角恒 = 行右缘 + 26dp；
-                        // 面板从行位置长出，收起缩回行位置与行内容衔接
+                        // 控制盒右上角恒 = 行右缘 + 26dp；面板从行位置长出，收起缩回行位置与行内容衔接
                         alpha = (fraction.value.coerceAtLeast(0f) / 0.3f).coerceIn(0f, 1f)
                         translationX = b.right + 26.dp.toPx() - size.width - hostOrigin.value.x
                         translationY = b.top - 26.dp.toPx() - hostOrigin.value.y

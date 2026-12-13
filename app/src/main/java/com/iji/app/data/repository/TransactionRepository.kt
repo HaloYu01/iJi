@@ -4,6 +4,7 @@ import com.iji.app.data.db.MerchantSum
 import com.iji.app.data.db.TransactionDao
 import com.iji.app.data.db.TransactionEntity
 import com.iji.app.data.model.Category
+import com.iji.app.data.model.MonthStart
 import com.iji.app.data.model.PaymentSplit
 import com.iji.app.data.model.RecordSource
 import com.iji.app.data.model.ReimburseState
@@ -229,18 +230,33 @@ class TransactionRepository(private val dao: TransactionDao?) {
     val transactions: Flow<List<Transaction>> =
         dao?.observeAll()?.map { list -> list.map { it.toModel() } } ?: memory
 
+    /** 全部账单笔数（跨账本）：设置页身份卡「交易笔数」 */
+    val transactionCount: Flow<Int> = dao?.observeCount() ?: memory.map { it.size }
+
+    /** 有账单的自然日天数（跨账本，按日期去重）：设置页身份卡「记账天数」 */
+    val bookkeepingDays: Flow<Int> =
+        dao?.observeDistinctDays() ?: memory.map { list -> list.map { it.date.toEpochDay() }.distinct().size }
+
     /** 按账本查询账单 */
     fun transactionsByLedger(ledgerId: String): Flow<List<Transaction>> =
         dao?.observeByLedger(ledgerId)?.map { list -> list.map { it.toModel() } }
             ?: memory.map { list -> list.filter { it.ledgerId == ledgerId } }
 
-    /** 某账本某个月的账单（SQL 层按月过滤）：切月只查一个月，不再全表扫描后过滤 */
-    fun transactionsByLedgerInMonth(ledgerId: String, month: YearMonth): Flow<List<Transaction>> {
-        val fromDay = month.atDay(1).toEpochDay()
-        val toDay = month.atEndOfMonth().toEpochDay()
+    /**
+     * 某账本某个月的账单（SQL 层按月过滤）：切月只查一个月，不再全表扫描后过滤。
+     * [month] 是口径月锚（[MonthStart]）：startDay=1 时与自然月一致，>1 时区间跨自然月。
+     */
+    fun transactionsByLedgerInMonth(
+        ledgerId: String,
+        month: YearMonth,
+        monthStartDay: Int = MonthStart.DEFAULT,
+    ): Flow<List<Transaction>> {
+        val range = MonthStart.range(month, monthStartDay)
+        val fromDay = range.start.toEpochDay()
+        val toDay = range.endInclusive.toEpochDay()
         return dao?.observeByLedgerInRange(ledgerId, fromDay, toDay)?.map { list -> list.map { it.toModel() } }
             ?: memory.map { list ->
-                list.filter { it.ledgerId == ledgerId && YearMonth.from(it.date) == month }
+                list.filter { it.ledgerId == ledgerId && it.date in range }
             }
     }
 
@@ -476,6 +492,7 @@ private fun Transaction.toEntity() = TransactionEntity(
     minuteOfDay = minuteOfDay,
     recordSource = recordSource.name,
     relatedIds = relatedIds.joinToString(","),
+    feeCents = feeCents,
 )
 
 /** 拆分明细 → JSON（空列表存空串，省掉无意义的一对空括号） */
@@ -540,4 +557,5 @@ private fun TransactionEntity.toModel() = Transaction(
     } else {
         relatedIds.split(",").mapNotNull { it.trim().toLongOrNull() }.filter { it != 0L }
     },
+    feeCents = feeCents,
 )

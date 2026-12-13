@@ -52,7 +52,9 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -72,6 +74,8 @@ import com.iji.app.ui.components.IjiSegmentedArrival
 import com.iji.app.ui.components.IjiSegmentedRow
 import com.iji.app.ui.components.LocalSnackbarController
 import com.iji.app.ui.components.ijiTopBarContentPadding
+import com.iji.app.ui.components.ijiPageBottomPadding
+import com.iji.app.ui.components.topbar.LiquidTopBarButton
 import com.iji.app.ui.components.menu.LiquidGlassDropdownMenu
 import com.iji.app.ui.components.menu.LiquidGlassDropdownMenuItem
 import com.iji.app.ui.components.menu.LiquidGlassDropdownOverlayHost
@@ -133,6 +137,10 @@ fun CategoryManageScreen(
     val scope = rememberCoroutineScope()
 
     var selectedTab by remember { mutableIntStateOf(0) }
+
+    // 分段实测高度：网格顶部按它让位，滚动时卡片从常驻分段下方穿过
+    val density = LocalDensity.current
+    var segmentedHeight by remember { mutableStateOf(0.dp) }
     // 目录存在 SharedPreferences + 内存缓存，增删改后靠 refresh 触发重读
     var refresh by remember { mutableIntStateOf(0) }
 
@@ -220,38 +228,50 @@ fun CategoryManageScreen(
             // 排序自动保存，右上角不放动作键（「完成」已删）：退出排序走返回手势/顶栏 ←
             null
         } else {
-            {
+            { backdropAlpha, shadowAlpha ->
                 // 右上角「更多」：LiquidGlass 面板的定位锚点（面板本体长在屏幕根的 popup 宿主里）
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .clickable(
-                            // 触发钮无默认涟漪（NexioSchedule 同款）：反馈由面板原地弹出承接
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                        ) { menuOpen = true }
-                        .onGloballyPositioned { menuAnchor.value = it.boundsInWindow() },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        MiuixIcons.More,
-                        contentDescription = "更多",
-                        tint = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier
-                            .graphicsLayer {
-                                // 一镜到底（NexioSchedule）：图标随 fraction 向面板内部（左下）
-                                // 漂移并提前淡完（k=2.5）；收起以更小系数更早浮现（k=1.7）
-                                val iconK = if (menuOpen) 2.5f else 1.7f
-                                val p = (menuFraction.value * iconK).coerceIn(0f, 1f)
-                                alpha = 1f - p
-                                translationX = -p * 10.dp.toPx()
-                                translationY = p * 10.dp.toPx()
-                            }
-                            .size(24.dp),
-                    )
-                }
+                LiquidTopBarButton(
+                    onClick = { menuOpen = true },
+                    icon = MiuixIcons.More,
+                    contentDescription = "更多",
+                    backdrop = LocalSubPageTopBarBackdrop.current,
+                    backdropAlpha = backdropAlpha,
+                    shadowAlpha = shadowAlpha,
+                    modifier = Modifier.onGloballyPositioned { menuAnchor.value = it.boundsInWindow() },
+                    iconSize = 24.dp,
+                    // 玻璃一镜到底：圆钮玻璃与阴影随 fraction 让位给面板玻璃（与账本页同款）
+                    menuFraction = { menuFraction.value },
+                    iconModifier = Modifier.graphicsLayer {
+                        // 一镜到底（NexioSchedule）：图标随 fraction 向面板内部（左下）
+                        // 漂移并提前淡完（k=2.5）；收起以更小系数更早浮现（k=1.7）
+                        val iconK = if (menuOpen) 2.5f else 1.7f
+                        val p = (menuFraction.value * iconK).coerceIn(0f, 1f)
+                        alpha = 1f - p
+                        translationX = -p * 10.dp.toPx()
+                        translationY = p * 10.dp.toPx()
+                    },
+                )
             }
+        },
+        headerOverlay = { glassAlpha ->
+            // 分段常驻顶栏下（与统计页时间控制条同一套固定层）：画在糊带之上保持清晰，
+            // 随大标题让位收放（脚手架让位）、滚动全程不消失；玻璃随顶栏材质进度点亮
+            IjiSegmentedRow(
+                options = listOf(0, 1),
+                selected = selectedTab,
+                onSelect = { index ->
+                    selectedTab = index
+                    expandedParentId = null
+                    menuTarget = null
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = LocalDimens.current.screenPadding)
+                    .onSizeChanged { segmentedHeight = with(density) { it.height.toDp() } },
+                backdrop = LocalSubPageTopBarBackdrop.current,
+                glassAlpha = glassAlpha,
+                label = { if (it == 0) "支出" else "收入" },
+            )
         },
     ) {
         if (sortMode) {
@@ -264,9 +284,13 @@ fun CategoryManageScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(top = ijiTopBarContentPadding())
                     .padding(horizontal = LocalDimens.current.screenPadding)
-                    .padding(top = 8.dp, bottom = 24.dp),
+                    .padding(
+                        // 排序模式内容同样给常驻分段让位（headerOverlay 不随 sortMode 消失），
+                        // 漏掉时提示文字与首行会压在分段选择器下沿
+                        top = ijiTopBarContentPadding() + segmentedHeight + 10.dp,
+                        bottom = ijiPageBottomPadding(24.dp),
+                    ),
             ) {
                 Text(
                     if (parentOfLevel == null) {
@@ -307,99 +331,88 @@ fun CategoryManageScreen(
             return@MineSubPage
         }
 
-        // ── 支出 / 收入切换：与统计页同款分段控件（转账分类固定，不设管理页） ──
-        IjiSegmentedRow(
-            options = listOf(0, 1),
-            selected = selectedTab,
-            onSelect = { index ->
-                selectedTab = index
-                expandedParentId = null
-                menuTarget = null
-            },
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = ijiTopBarContentPadding())
-                .padding(horizontal = LocalDimens.current.screenPadding),
-            label = { if (it == 0) "支出" else "收入" },
-        )
-
         // 支出 / 收入两组分类随分段切换做「到达动画」：数据由 selectedTab 派生，
         // 切段瞬间旧数据已不在，旧内容即逝、新内容按方向滑入淡入
+        // 网格全高滚动：顶部按常驻分段（headerOverlay）实测高度让位，卡片从分段下方穿过
         IjiSegmentedArrival(
             options = listOf(0, 1),
             selected = selectedTab,
             modifier = Modifier.fillMaxSize(),
         ) {
-        if (parents.isEmpty()) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(bottom = 60.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center,
-            ) {
-                Text(
-                    "还没有分类",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = TextSecondary,
-                )
-                Spacer(Modifier.height(14.dp))
-                IjiDialogActionButton(
-                    text = "新建分类",
-                    onClick = { openEditor("", NO_PARENT) },
-                    prominent = true,
-                    modifier = Modifier.padding(horizontal = 60.dp),
-                )
-            }
-        } else {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = LocalDimens.current.screenPadding)
-                    .padding(top = 10.dp, bottom = 24.dp),
-            ) {
-                rows.forEach { row ->
-                    val panel = row.filterIsInstance<GridItem.Panel>().firstOrNull()
-                    if (panel != null) {
-                        ChildCategoryPanel(
-                            parent = panel.parent,
-                            onAddChild = { parent -> openEditor("", parent.id) },
-                            onChildClick = { },
-                            onChildLongClick = { menuTarget = it },
-                        )
-                    } else {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.Top,
-                        ) {
-                            row.filterIsInstance<GridItem.Cell>().forEach { cell ->
-                                Box(modifier = Modifier.weight(1f)) {
-                                    CategoryGridCell(
-                                        category = cell.category,
-                                        isAdd = cell.add,
-                                        hasChild = cell.category?.let {
-                                            CategoryCatalog.childrenOf(it.id).isNotEmpty()
-                                        } ?: false,
-                                        onClick = {
-                                            if (cell.add) {
-                                                openEditor("", NO_PARENT)
-                                            } else if (cell.category != null) {
-                                                expandedParentId =
-                                                    if (expandedParentId == cell.category.id) null
-                                                    else cell.category.id
-                                            }
-                                        },
-                                        onLongClick = { cell.category?.let { menuTarget = it } },
-                                    )
+            if (parents.isEmpty()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(top = ijiTopBarContentPadding() + segmentedHeight)
+                        .padding(bottom = ijiPageBottomPadding(60.dp)),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Text(
+                        "还没有分类",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary,
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    IjiDialogActionButton(
+                        text = "新建分类",
+                        onClick = { openEditor("", NO_PARENT) },
+                        prominent = true,
+                        modifier = Modifier.padding(horizontal = 60.dp),
+                    )
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = LocalDimens.current.screenPadding)
+                        .padding(
+                            top = ijiTopBarContentPadding() + segmentedHeight + 10.dp,
+                            bottom = ijiPageBottomPadding(24.dp),
+                        ),
+                ) {
+                    rows.forEach { row ->
+                        val panel = row.filterIsInstance<GridItem.Panel>().firstOrNull()
+                        if (panel != null) {
+                            ChildCategoryPanel(
+                                parent = panel.parent,
+                                onAddChild = { parent -> openEditor("", parent.id) },
+                                onChildClick = { },
+                                onChildLongClick = { menuTarget = it },
+                            )
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.Top,
+                            ) {
+                                row.filterIsInstance<GridItem.Cell>().forEach { cell ->
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        CategoryGridCell(
+                                            category = cell.category,
+                                            isAdd = cell.add,
+                                            hasChild = cell.category?.let {
+                                                CategoryCatalog.childrenOf(it.id).isNotEmpty()
+                                            } ?: false,
+                                            onClick = {
+                                                if (cell.add) {
+                                                    openEditor("", NO_PARENT)
+                                                } else if (cell.category != null) {
+                                                    expandedParentId =
+                                                        if (expandedParentId == cell.category.id) null
+                                                        else cell.category.id
+                                                }
+                                            },
+                                            onLongClick = { cell.category?.let { menuTarget = it } },
+                                        )
+                                    }
                                 }
+                                repeat(GRID_LINE - row.size) { Spacer(Modifier.weight(1f)) }
                             }
-                            repeat(GRID_LINE - row.size) { Spacer(Modifier.weight(1f)) }
                         }
                     }
                 }
             }
-        }
         }
     }
 
@@ -881,7 +894,7 @@ private fun CategoryGridCell(
         Text(
             if (isAdd) "添加" else category?.name.orEmpty(),
             style = MaterialTheme.typography.bodySmall,
-            fontSize = 10.sp,
+            fontSize = 11.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,

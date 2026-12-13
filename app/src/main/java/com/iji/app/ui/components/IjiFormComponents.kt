@@ -17,10 +17,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -34,9 +41,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import com.iji.app.data.model.Category
+import com.iji.app.ui.theme.IjiIconSize
 import com.iji.app.ui.theme.MiuixPrimary
 import com.iji.app.ui.theme.Radius
 import com.iji.app.ui.theme.TextSecondary
@@ -47,6 +59,9 @@ import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.TextFieldDefaults
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.extended.ChevronBackward
+import top.yukonga.miuix.kmp.icon.extended.ChevronForward
 
 /**
  * 分组卡片的**组标题**：卡片外的一行 12sp 次要色文字（如「账户信息」「余额」）。
@@ -105,6 +120,9 @@ fun IjiFormDivider(startPadding: androidx.compose.ui.unit.Dp = 16.dp) {
  * @param desc  副说明（可空）
  * @param enabled false = 整行禁用：开关不可拨、文字变淡。用于前置条件不满足时
  *   如实呈现「暂不生效」（如 AI 未配置时 AI 功能的子开关），而不是摆一个拨了也没用的开关
+ * @param titleStyle 标题样式覆盖：默认 14sp/400 紧凑表单口径；设置类页面传
+ *   行标准样式（17sp Medium）覆盖，见 AiBookkeepingScreen
+ * @param descStyle 说明样式覆盖：默认 13sp；设置类页面传 14sp（bodyMedium）对齐设置行摘要
  */
 @Composable
 fun IjiSwitchRow(
@@ -114,6 +132,8 @@ fun IjiSwitchRow(
     onCheckedChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    titleStyle: TextStyle? = null,
+    descStyle: TextStyle? = null,
 ) {
     Row(
         modifier = modifier.fillMaxWidth(),
@@ -122,7 +142,7 @@ fun IjiSwitchRow(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 title,
-                style = MaterialTheme.typography.bodyMedium,
+                style = titleStyle ?: MaterialTheme.typography.bodyMedium,
                 color = if (enabled) {
                     MaterialTheme.colorScheme.onSurface
                 } else {
@@ -133,7 +153,7 @@ fun IjiSwitchRow(
                 Spacer(Modifier.height(2.dp))
                 Text(
                     desc,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = descStyle ?: MaterialTheme.typography.bodySmall,
                     color = TextSecondary.copy(alpha = if (enabled) 1f else 0.5f),
                 )
             }
@@ -142,6 +162,7 @@ fun IjiSwitchRow(
             checked = checked,
             onCheckedChange = onCheckedChange,
             enabled = enabled,
+            colors = ijiSwitchColors(),
             modifier = Modifier.padding(start = 8.dp),
         )
     }
@@ -177,9 +198,10 @@ fun <T> IjiCategoryChips(
     ) {
         items.forEach { item ->
             val isSelected = item == selected
+            // 点击热区 = 可见胶囊 = 波纹范围：三者重合才不会「点透明区也选中、波纹与胶囊错位」；
+            // 高度取 40dp 对齐项目 chip 观感（48dp 触控规范让位于用户定的视觉高度）
             Box(
                 modifier = Modifier
-                    .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(Radius.xxl))
                     .clickable { onSelect(item) },
                 contentAlignment = Alignment.Center,
@@ -191,13 +213,13 @@ fun <T> IjiCategoryChips(
                             if (isSelected) MiuixPrimary.copy(alpha = 0.15f)
                             else MaterialTheme.colorScheme.surface,
                         )
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
                 ) {
                     Text(
                         labelOf(item),
                         color = if (isSelected) MiuixPrimary else TextSecondary,
                         style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                        fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
                     )
                 }
             }
@@ -238,23 +260,45 @@ fun IjiPrimaryButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     containerColor: Color = MiuixPrimary,
+    /** 形状覆盖：null = 组件默认圆角；胶囊按钮传 [Radius.pill] */
+    cornerRadius: Dp? = null,
+    /** 文字与禁用底色覆盖：浅色染底按钮需要深色文字时用（null = 保持深底白字默认） */
+    contentColor: Color? = null,
+    disabledContentColor: Color? = null,
+    disabledContainerColor: Color? = null,
 ) {
+    val radius = cornerRadius ?: ButtonDefaults.CornerRadius
+    val baseColors = ijiPrimaryButtonColors(containerColor)
+    val colors = if (contentColor == null && disabledContentColor == null && disabledContainerColor == null) {
+        baseColors
+    } else {
+        baseColors.copy(
+            contentColor = contentColor ?: baseColors.contentColor,
+            disabledContentColor = disabledContentColor ?: baseColors.disabledContentColor,
+            disabledColor = disabledContainerColor ?: baseColors.disabledColor,
+        )
+    }
     Button(
         onClick = onClick,
         enabled = enabled,
         // Miuix 的 Button 默认用 secondaryVariant（浅灰）作底色，**禁用态与可用态的差别
         // 只有一点点灰度**，主操作按钮看起来永远像不可点。主按钮改用 primary 配色，
         // 禁用态落到 disabledPrimaryButton，一眼能看出「现在能不能点」。
-        colors = ijiPrimaryButtonColors(containerColor),
+        colors = colors,
+        cornerRadius = radius,
         modifier = modifier.ijiButtonFocusRing(
-            shape = ContinuousRoundedRectangle(ButtonDefaults.CornerRadius),
+            shape = ContinuousRoundedRectangle(radius),
         ),
     ) {
-        // Miuix 的 Button 不会把 ButtonColors.contentColor 透给 Text，必须显式给白
+        // Miuix 的 Button 不会把 ButtonColors.contentColor 透给 Text，必须显式给色
         Text(
             text = text,
-            color = if (enabled) Color.White else Color.White.copy(alpha = 0.7f),
-            fontWeight = FontWeight.SemiBold,
+            color = if (enabled) {
+                contentColor ?: Color.White
+            } else {
+                disabledContentColor ?: Color.White.copy(alpha = 0.7f)
+            },
+            fontWeight = FontWeight.Medium,
         )
     }
 }
@@ -333,5 +377,167 @@ fun IjiFormTextField(
             keyboardOptions = keyboardOptions,
             keyboardActions = keyboardActions,
         )
+    }
+}
+
+/** 分类已删除 / 模型给了目录外词时的占位行颜色（与未分类同灰） */
+private const val CATEGORY_PLACEHOLDER_COLOR = 0xFF9CA3AF
+
+/**
+ * 两级分类选择弹窗（与自动记账「分类规则」的选择弹窗同款交互）：
+ * 一级行有子分类时显示箭头进下一层，无子分类点击直接选中；二级里可「记到父分类」。
+ *
+ * [options] 传该收支方向的全部候选（含现值兜底行）；[current] 按分类**名字**匹配选中态，
+ * 调用方自行落值。层级状态由本组件管理，每次打开都从一级开始。
+ */
+@Composable
+fun IjiCategoryPickerDialog(
+    show: Boolean,
+    options: List<Category>,
+    current: String,
+    onDismiss: () -> Unit,
+    onSelect: (Category) -> Unit,
+) {
+    // remember(show)：每次打开重建，层级天然复位到一级
+    var parent by remember(show) { mutableStateOf<Category?>(null) }
+    val rootParents = remember(options) { options.filter { it.parentId == null } }
+    val children = remember(options, parent) {
+        parent?.let { p -> options.filter { it.parentId == p.id } }.orEmpty()
+    }
+    IjiDialog(
+        show = show,
+        onDismissRequest = onDismiss,
+        // 下钻后标题就是父分类名，层级关系不用再靠额外文字解释
+        title = parent?.name ?: "选择分类",
+        showDismiss = false,
+        confirmText = "关闭",
+        onConfirm = onDismiss,
+    ) {
+        // 委托属性不能 smart cast，先落到局部值再分支
+        val parentState = parent
+        if (rootParents.isEmpty() && parentState == null) {
+            Text(
+                "这一类还没有分类，先到「分类管理」里新建。",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary,
+                modifier = Modifier.padding(vertical = 16.dp),
+            )
+            return@IjiDialog
+        }
+        // 二级多出「返回」与「记到父分类」两行，高度按实际行数收缩
+        val rowCount = if (parentState == null) rootParents.size else children.size + 2
+        LazyColumn(
+            Modifier
+                .fillMaxWidth()
+                .height((rowCount.coerceIn(3, 7) * 52).dp),
+        ) {
+            if (parentState == null) {
+                items(rootParents, key = { it.id.ifBlank { "placeholder" } }) { option ->
+                    val hasChildren = options.any { it.parentId == option.id }
+                    CategoryPickerOptionRow(
+                        category = option,
+                        label = option.name,
+                        selected = option.name == current,
+                        showChevron = hasChildren,
+                        onClick = {
+                            if (hasChildren) parent = option else onSelect(option)
+                        },
+                    )
+                }
+            } else {
+                item(key = "back") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 44.dp)
+                            .clip(RoundedCornerShape(Radius.md))
+                            .clickable { parent = null }
+                            .padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            MiuixIcons.ChevronBackward,
+                            contentDescription = null,
+                            tint = TextSecondary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            "全部分类",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary,
+                        )
+                    }
+                }
+                item(key = "self") {
+                    CategoryPickerOptionRow(
+                        category = parentState,
+                        label = "记到「${parentState.name}」",
+                        selected = parentState.name == current,
+                        showChevron = false,
+                        onClick = { onSelect(parentState) },
+                    )
+                }
+                items(children, key = { it.id }) { option ->
+                    CategoryPickerOptionRow(
+                        category = option,
+                        label = option.name,
+                        selected = option.name == current,
+                        showChevron = false,
+                        onClick = { onSelect(option) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 分类选项行：一级行有子分类时显示箭头（进下一层），可选项用勾表示当前值。 */
+@Composable
+private fun CategoryPickerOptionRow(
+    category: Category,
+    label: String,
+    selected: Boolean,
+    showChevron: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(Radius.md))
+            .background(if (selected) MiuixPrimary.copy(alpha = 0.08f) else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CategoryIconImage(
+            name = category.name,
+            color = Color(category.color),
+            size = IjiIconSize.Compact,
+            categoryId = category.id.takeIf { it.isNotBlank() },
+        )
+        Spacer(Modifier.width(10.dp))
+        Text(
+            label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (selected) MiuixPrimary else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        when {
+            selected -> Icon(
+                Icons.Default.Check,
+                contentDescription = null,
+                tint = MiuixPrimary,
+                modifier = Modifier.size(18.dp),
+            )
+            showChevron -> Icon(
+                MiuixIcons.ChevronForward,
+                contentDescription = null,
+                tint = TextSecondary,
+                modifier = Modifier.size(18.dp),
+            )
+        }
     }
 }

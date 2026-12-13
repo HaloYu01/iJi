@@ -13,6 +13,7 @@ import com.iji.app.data.model.BudgetAlertTrigger
 import com.iji.app.data.model.BudgetPeriod
 import com.iji.app.data.model.BudgetPeriodType
 import com.iji.app.data.model.BudgetProgress
+import com.iji.app.data.model.MonthStart
 import com.iji.app.data.model.WeekStart
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
@@ -27,6 +28,8 @@ class BudgetRepository(
     private val alertDao: BudgetAlertDao?,
     /** 周起点读取器：周预算周期跟随「周开始日」设置；无上下文场景默认周一 */
     private val weekStartDay: () -> Int = { WeekStart.MONDAY },
+    /** 月起点读取器：月预算周期跟随「月开始日」设置；无上下文场景默认自然月 */
+    private val monthStartDay: () -> Int = { MonthStart.DEFAULT },
 ) {
 
     /** 全部预算（Flow 自动响应数据库变化） */
@@ -131,7 +134,7 @@ class BudgetRepository(
 
     /** 某预算在 [at] 所属周期的进度快照 */
     suspend fun progressOf(budget: Budget, at: LocalDate = LocalDate.now()): BudgetProgress {
-        val period = BudgetCalculator.periodOf(budget, at, weekStartDay())
+        val period = BudgetCalculator.periodOf(budget, at, weekStartDay(), monthStartDay())
         return BudgetProgress(
             budget = budget,
             period = period,
@@ -159,12 +162,16 @@ class BudgetRepository(
         // 固定额度优先；0 = 未设置，继续按上期真实结余实时算（兼容旧数据）。
         if (budget.rolloverCents > 0L) return budget.rolloverCents
         val prevAt = when (budget.periodType) {
-            BudgetPeriodType.MONTH -> at.minusMonths(1)
+            // 口径月上期 = 上一锚月，用锚月首日做代表日（minusMonths 在日号钳制下才不出错）
+            BudgetPeriodType.MONTH -> MonthStart.startOf(
+                MonthStart.anchorOf(at, monthStartDay()).minusMonths(1),
+                monthStartDay(),
+            )
             BudgetPeriodType.WEEK -> at.minusWeeks(1)
             BudgetPeriodType.YEAR -> at.minusYears(1)
             BudgetPeriodType.CUSTOM -> return 0L
         }
-        val prevPeriod = BudgetCalculator.periodOf(budget, prevAt, weekStartDay())
+        val prevPeriod = BudgetCalculator.periodOf(budget, prevAt, weekStartDay(), monthStartDay())
         val prevSpent = spentCents(budget, prevPeriod)
         // rolloverCents 省略（默认 0）→ 上期额度 = 基础额度，不连锁
         return BudgetCalculator.rolloverFrom(BudgetProgress(budget, prevPeriod, prevSpent))
@@ -177,7 +184,11 @@ class BudgetRepository(
         repeat(count) {
             list += progressOf(budget, cursor)
             cursor = when (budget.periodType) {
-                BudgetPeriodType.MONTH -> cursor.minusMonths(1)
+                // 同 rolloverCentsFor：锚月回退，日号取上锚月首
+                BudgetPeriodType.MONTH -> MonthStart.startOf(
+                    MonthStart.anchorOf(cursor, monthStartDay()).minusMonths(1),
+                    monthStartDay(),
+                )
                 BudgetPeriodType.WEEK -> cursor.minusWeeks(1)
                 BudgetPeriodType.YEAR -> cursor.minusYears(1)
                 BudgetPeriodType.CUSTOM -> return@repeat

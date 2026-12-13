@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import com.iji.app.ui.PerfState
 import com.iji.app.ui.components.ijiIconFocusRing
+import com.iji.app.ui.components.menu.DropdownControlAlphaSaturation
 import com.iji.app.ui.effects.edgelight.edgeLight
 import com.iji.app.ui.effects.edgelight.rememberDefaultEdgeLight
 import com.iji.app.ui.effects.glass.InteractiveHighlight
@@ -103,6 +104,13 @@ fun LiquidTopBarButton(
     backdropAlpha: Float = 0f,
     /** 环形阴影透明度：与 [backdropAlpha] 同源，让阴影与玻璃同步浮现 */
     shadowAlpha: Float = 0f,
+    /**
+     * 下拉一镜到底的面板展开进度（0 收起 → 1 展开），非 null 时玻璃材质与环形阴影随
+     * 展开按面板容器 alpha 的饱和节奏淡出让位、收起反向淡回——复现 NexioSchedule
+     * 触发器与面板同一块玻璃连续形变的观感，否则面板从圆钮上长出时圆钮玻璃纹丝不动。
+     * 淡出节奏与 LiquidGlassDropdownMenu 的 controlAlpha 同源（DropdownControlAlphaSaturation）。
+     */
+    menuFraction: (() -> Float)? = null,
     buttonHeight: Dp = LiquidTopBarButtonSize,
     iconSize: Dp = com.iji.app.ui.theme.IjiIconSize.Action,
     iconTint: Color = Color.Unspecified,
@@ -171,6 +179,9 @@ fun LiquidTopBarButton(
 
     // lambda 全部固定引用；alpha 用 State 在绘制期读，不进组合
     val glassAlpha = rememberUpdatedState(backdropAlpha)
+    val menuFractionState = rememberUpdatedState(menuFraction)
+    // 下拉玻璃让位淡出系数：与面板容器 alpha（f / 饱和点）互补，交叉期间两侧玻璃总量守恒
+    val menuGlassFade = { 1f - ((menuFractionState.value?.invoke() ?: 0f) / DropdownControlAlphaSaturation).coerceIn(0f, 1f) }
     val shapeBlock: () -> Shape = remember { { CircleShape } }
     val glassEffects: BackdropEffectScope.() -> Unit = remember {
         {
@@ -180,7 +191,7 @@ fun LiquidTopBarButton(
         }
     }
     // layerBlock 会作为 Modifier.graphicsLayer 挂在整条链前面：玻璃、染色、边缘光一起淡入淡出
-    val layerBlock: GraphicsLayerScope.() -> Unit = remember { { alpha = glassAlpha.value } }
+    val layerBlock: GraphicsLayerScope.() -> Unit = remember { { alpha = glassAlpha.value * menuGlassFade() } }
     val onDrawSurface: DrawScope.() -> Unit = remember(containerColor) { { drawRect(containerColor) } }
 
     Box(
@@ -226,8 +237,9 @@ fun LiquidTopBarButton(
                 }
                 .drawBehind {
                     // 环形阴影：外圈 CW + 内圈 CCW（winding 差集挖洞），blur 半径与
-                    // alpha 都随 shadowAlpha 展开，与玻璃同步浮现
-                    val spread = shadowAlpha
+                    // alpha 都随 shadowAlpha 展开，与玻璃同步浮现；下拉展开时随玻璃
+                    // 一起让位淡出，避免面板长出后原位残留一圈旧阴影
+                    val spread = shadowAlpha * menuGlassFade()
                     if (spread > 0.01f) {
                         val outerRadius = size.minDimension / 2f + 2f * density * spread
                         val innerRadius = size.minDimension / 2f

@@ -1,25 +1,13 @@
 package com.iji.app.ui.ai
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Icon
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -32,27 +20,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iji.app.ai.AiConfig
+import com.iji.app.ui.InputFieldRow
 import com.iji.app.ui.components.IjiFormCard
-import com.iji.app.ui.components.LocalSnackbarController
-import com.iji.app.ui.components.ijiButtonFocusRing
-import com.iji.app.ui.components.ijiPrimaryButtonColors
-import com.iji.app.ui.components.ijiIconFocusRing
+import com.iji.app.ui.components.IjiSettingsDropdownRow
 import com.iji.app.ui.theme.AppleRed
 import com.iji.app.ui.theme.MiuixPrimary
-import com.iji.app.ui.theme.Radius
 import com.iji.app.ui.theme.TextSecondary
-import com.kyant.capsule.ContinuousRoundedRectangle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -62,13 +39,6 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
-import top.yukonga.miuix.kmp.basic.Button
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.basic.SmallTitle
-import top.yukonga.miuix.kmp.basic.TextField
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.Hide
-import top.yukonga.miuix.kmp.icon.extended.Show
 import java.util.concurrent.TimeUnit
 
 /**
@@ -77,62 +47,59 @@ import java.util.concurrent.TimeUnit
  * 为什么内嵌：配置只有 3 个字段，改完 Key 还要退回上一页再进记账，是纯多余跳转。
  * 这一段是可折叠区块——配置完收起，记账时只占顶部一行状态。
  *
- * 保存策略：Key / 模型 / 地址需要点「保存配置」（避免半截地址就生效）；
- * 总开关在页面顶部即时生效，不在这里。连接测试与保存同卡：测试用的是
- * 当前填写的内容，与是否已保存无关。
+ * 版式与交互对齐开局引导页 AI 服务步（Nexio AI 功能页同构）：服务商 / 模型 / 密钥
+ * 全行式；预设服务商不露接口地址行（由服务默认值兜底），模型走下拉 +「自定义」手填。
+ * 没有「保存配置」按钮：改动即时落盘（引导页草稿即改即收的同一口径，两处行为一致，
+ * 不存在「这边要按保存、那边不用」的困惑）。即时生效无碍——请求只在用户主动记账时
+ * 发起，不存在配到一半被打断的请求；测试按钮永远测当前填写值。
+ * [onConfigChanged] 让外层状态卡同步刷新：填完 Key 立刻解禁 AI 功能子开关，不必退出重进。
  */
 @Composable
 internal fun AiServiceSection(
     context: android.content.Context,
+    onConfigChanged: () -> Unit,
 ) {
-    val snackbar = LocalSnackbarController.current
     val scope = rememberCoroutineScope()
 
     var providerId by rememberSaveable { mutableStateOf(AiConfig.getProvider(context)) }
+    val provider = AiConfig.providers.firstOrNull { it.id == providerId } ?: AiConfig.providers.first()
     var apiKey by rememberSaveable { mutableStateOf(AiConfig.getApiKey(context)) }
     var apiUrl by rememberSaveable { mutableStateOf(AiConfig.getApiUrl(context)) }
-    var model by rememberSaveable { mutableStateOf(AiConfig.getModel(context)) }
-    var keyVisible by rememberSaveable { mutableStateOf(false) }
-    var dirty by rememberSaveable { mutableStateOf(false) }
+    // 回落 resolvedModel 而非存原值：空串会命中「自定义」分支露出输入框（引导页 OnboardingApplier 同款）
+    var model by rememberSaveable { mutableStateOf(AiConfig.resolvedModel(context)) }
     var testing by remember { mutableStateOf(false) }
     var testResult by remember { mutableStateOf<TestOutcome?>(null) }
 
-    val provider = AiConfig.providers.firstOrNull { it.id == providerId } ?: AiConfig.providers.first()
     // 输入框允许留空，实际请求用该服务的默认值（与 resolvedUrl / resolvedModel 同一套兜底）
     val effectiveUrl = apiUrl.trim().ifBlank { provider.defaultUrl }
     val effectiveModel = model.trim().ifBlank { provider.defaultModel }
 
+    fun persistKey(value: String) {
+        AiConfig.setApiKey(context, value.trim())
+        onConfigChanged()
+    }
+
+    fun persistUrl(value: String) {
+        AiConfig.setApiUrl(context, value.trim())
+        onConfigChanged()
+    }
+
+    fun persistModel(value: String) {
+        AiConfig.setModel(context, value.trim())
+        onConfigChanged()
+    }
+
     fun selectProvider(next: AiConfig.Provider) {
         if (next.id == providerId) return
         providerId = next.id
-        // 非自定义服务自动回填默认参数；自定义清空，避免把上一家的地址当自己的
+        // 非自定义服务自动回填默认参数；自定义清空，避免把上一家的地址当自己的（引导页同款）。
+        // 默认参数直接落盘：界面显示的（state）＝存储的＝实际生效的（resolved*），三处永远一致
         apiUrl = if (next.id == "custom") "" else next.defaultUrl
         model = if (next.id == "custom") "" else next.defaultModel
-        keyVisible = false
+        AiConfig.setProvider(context, next.id)
+        persistUrl(apiUrl)
+        persistModel(model)
         testResult = null
-        dirty = true
-    }
-
-    fun save() {
-        if (provider.id == "custom" && apiUrl.isBlank()) {
-            snackbar.show("自定义服务需要填写 API 地址")
-            return
-        }
-        if (provider.id == "custom" && model.isBlank()) {
-            snackbar.show("自定义服务需要填写模型名称")
-            return
-        }
-        val finalUrl = apiUrl.trim().ifBlank { provider.defaultUrl }
-        val finalModel = model.trim().ifBlank { provider.defaultModel }
-        AiConfig.setProvider(context, providerId)
-        AiConfig.setApiKey(context, apiKey.trim())
-        AiConfig.setApiUrl(context, finalUrl)
-        AiConfig.setModel(context, finalModel)
-        apiUrl = finalUrl
-        model = finalModel
-        keyVisible = false
-        testResult = null
-        dirty = false
     }
 
     fun startTest() {
@@ -148,238 +115,169 @@ internal fun AiServiceSection(
         }
     }
 
-    // 与设置页同款节奏：标题→内容 10dp（SmallTitle 自带），组与组之间 12dp（下方 Spacer）。
-    // 原来标题与内容块是 spacedBy 的平级子项，标题自带 6dp + 组间距 10dp = 16dp，松了一倍。
-    Column {
-        SmallTitle(text = "模型服务", insideMargin = PaddingValues(bottom = 10.dp))
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            // 平板 / 横屏三列，手机两列：不靠拉宽单个卡片填满空间
-            val columns = if (maxWidth >= 520.dp) 3 else 2
-            ProviderGrid(
-                providers = AiConfig.providers,
-                selectedId = providerId,
-                columns = columns,
-                onSelect = { selectProvider(it) },
+    IjiFormCard {
+        // 与引导页 StepAi 同一节奏：行组件自带上/下 16dp 留白无缝衔接，卡内无分隔线
+        IjiSettingsDropdownRow(
+            title = "服务商",
+            options = AiConfig.providers,
+            selected = provider,
+            onSelect = { selectProvider(it) },
+            label = { it.name },
+            maxPanelHeight = 360.dp,
+            dragSelectEnabled = false,
+        )
+        if (provider.id == "custom") {
+            ThemeInputFieldRow(
+                label = "接口地址",
+                value = apiUrl,
+                onValueChange = {
+                    apiUrl = it
+                    persistUrl(it)
+                    testResult = null
+                },
+                hint = "自定义服务必填",
             )
         }
-
-        Spacer(Modifier.height(12.dp))
-        SmallTitle(text = "接口配置", insideMargin = PaddingValues(bottom = 10.dp))
-        IjiFormCard {
-            Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
-                TextField(
-                    value = apiKey,
-                    onValueChange = {
-                        apiKey = it
-                        dirty = true
-                        testResult = null
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = "API Key",
-                    useLabelAsPlaceholder = true,
-                    singleLine = true,
-                    cornerRadius = Radius.md,
-                    visualTransformation = if (keyVisible) {
-                        VisualTransformation.None
-                    } else {
-                        PasswordVisualTransformation()
-                    },
-                    trailingIcon = {
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .ijiIconFocusRing()
-                                .clickable(
-                                    role = Role.Button,
-                                    onClick = { keyVisible = !keyVisible },
-                                ),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = if (keyVisible) MiuixIcons.Hide else MiuixIcons.Show,
-                                contentDescription = if (keyVisible) "隐藏密钥" else "显示密钥",
-                                tint = TextSecondary,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
-                    },
-                )
-                Text("密钥仅保存在本机", fontSize = 11.sp, color = TextSecondary)
-
-                Spacer(Modifier.height(10.dp))
-                TextField(
+        // 模型：内置候选走下拉（Nexio AI 页同构），只有「自定义」才露出输入框；
+        // 服务商无内置候选（自定义）时下拉都不出现，直接手填
+        if (provider.models.isEmpty()) {
+            ThemeInputFieldRow(
+                label = "模型名称",
+                value = model,
+                onValueChange = {
+                    model = it
+                    persistModel(it)
+                    testResult = null
+                },
+                hint = "输入模型 ID",
+            )
+        } else {
+            val modelIsCustom = model !in provider.models
+            IjiSettingsDropdownRow(
+                title = "模型名称",
+                options = provider.models + listOf(AiConfig.MODEL_CUSTOM_LABEL),
+                selected = if (modelIsCustom) AiConfig.MODEL_CUSTOM_LABEL else model,
+                onSelect = { next ->
+                    // 选回内置模型直接生效；选「自定义」清空，让输入框接手（引导页同款）
+                    model = if (next == AiConfig.MODEL_CUSTOM_LABEL) "" else next
+                    persistModel(model)
+                    testResult = null
+                },
+                label = { it },
+                maxPanelHeight = 360.dp,
+                dragSelectEnabled = false,
+            )
+            if (modelIsCustom) {
+                ThemeInputFieldRow(
+                    label = "模型名称",
                     value = model,
                     onValueChange = {
                         model = it
-                        dirty = true
+                        persistModel(it)
                         testResult = null
                     },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = if (provider.defaultModel.isBlank()) "模型名称（必填）" else "模型名称（留空用默认）",
-                    useLabelAsPlaceholder = true,
-                    singleLine = true,
-                    cornerRadius = Radius.md,
+                    hint = "输入模型 ID",
                 )
-
-                Spacer(Modifier.height(10.dp))
-                TextField(
-                    value = apiUrl,
-                    onValueChange = {
-                        apiUrl = it
-                        dirty = true
-                        testResult = null
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                    label = if (provider.defaultUrl.isBlank()) "API 地址（必填）" else "API 地址",
-                    useLabelAsPlaceholder = true,
-                    // 地址五六十个字符：单行会截成「…/v4/」，看着像填错
-                    singleLine = false,
-                    maxLines = 2,
-                    minLines = 1,
-                    cornerRadius = Radius.md,
-                    textStyle = MaterialTheme.typography.bodyMedium,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Uri,
-                        imeAction = ImeAction.Done,
-                    ),
+            }
+        }
+        ThemeInputFieldRow(
+            label = "API Key",
+            value = apiKey,
+            onValueChange = {
+                apiKey = it
+                persistKey(it)
+                testResult = null
+            },
+            hint = "留空 = 不使用 AI",
+            masked = true,
+        )
+        // 安抚文案随配置行并入卡内（Nexio byokPrivacy 同位，引导页同款文案）
+        Text(
+            "密钥只保存在本机，不会上传到任何服务器",
+            color = TextSecondary,
+            fontSize = 13.sp,
+            modifier = Modifier
+                .padding(horizontal = 20.dp)
+                .padding(top = 4.dp, bottom = 8.dp),
+        )
+        // 测试行（引导页连接测试卡同构）：左侧状态/完整报错，右侧主色胶囊按钮
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 16.dp),
+        ) {
+            val result = testResult
+            val statusText = when {
+                testing -> "测试中…"
+                result == null -> "未测试"
+                result is TestOutcome.Success -> result.message
+                else -> result.message
+            }
+            val statusColor = when {
+                result is TestOutcome.Success -> MiuixPrimary
+                result is TestOutcome.Failure -> AppleRed
+                else -> TextSecondary
+            }
+            Text(
+                statusText,
+                color = statusColor,
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
+                maxLines = 4,
+                modifier = Modifier.weight(1f),
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .padding(start = 12.dp)
+                    .clip(CircleShape)
+                    .background(MiuixPrimary.copy(alpha = 0.14f))
+                    .clickable { if (!testing) startTest() }
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            ) {
+                if (testing) {
+                    CircularProgressIndicator(
+                        color = MiuixPrimary,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+                Text(
+                    text = if (testing) "测试中…" else "测试连接",
+                    color = MiuixPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
                 )
-
-                Spacer(Modifier.height(12.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Button(
-                        onClick = { save() },
-                        enabled = dirty,
-                        colors = ijiPrimaryButtonColors(),
-                        modifier = Modifier
-                            .weight(1f)
-                            .ijiButtonFocusRing(shape = ContinuousRoundedRectangle(ButtonDefaults.CornerRadius)),
-                    ) {
-                        Text("保存配置", color = Color.White, fontWeight = FontWeight.SemiBold)
-                    }
-                    Button(
-                        onClick = { startTest() },
-                        enabled = !testing && apiKey.isNotBlank(),
-                        colors = ButtonDefaults.buttonColors(),
-                        modifier = Modifier
-                            .weight(1f)
-                            .ijiButtonFocusRing(shape = ContinuousRoundedRectangle(ButtonDefaults.CornerRadius)),
-                    ) {
-                        Text(if (testing) "测试中…" else "测试连接")
-                    }
-                }
-                if (apiKey.isBlank()) {
-                    Spacer(Modifier.height(6.dp))
-                    Text("填写 API Key 后可测试", fontSize = 11.sp, color = TextSecondary)
-                }
-                testResult?.let {
-                    Spacer(Modifier.height(10.dp))
-                    TestResultRow(it)
-                }
             }
         }
     }
 }
 
 /**
- * 服务选择网格：选中态用主色描边 + 勾，比只有小圆点的单选项更容易一眼看出「现在用的是哪家」。
- * 只放服务名——域名/默认参数在选择后自动填进下方输入框，写在这里只是噪音。
+ * 引导页 [InputFieldRow] 的主题化快捷封装：结构与行距逐像素一致，
+ * 色值全部取当前主题（AI 配置页随系统深浅色，引导页则固定浅色基调）。
  */
 @Composable
-private fun ProviderGrid(
-    providers: List<AiConfig.Provider>,
-    selectedId: String,
-    columns: Int,
-    onSelect: (AiConfig.Provider) -> Unit,
+private fun ThemeInputFieldRow(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    hint: String,
+    masked: Boolean = false,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        providers.chunked(columns).forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                row.forEach { provider ->
-                    ProviderTile(
-                        provider = provider,
-                        selected = provider.id == selectedId,
-                        modifier = Modifier.weight(1f),
-                        onClick = { onSelect(provider) },
-                    )
-                }
-                // 最后一行不足列数时补空位，避免单个卡片被拉满整行
-                repeat(columns - row.size) {
-                    Spacer(Modifier.weight(1f))
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ProviderTile(
-    provider: AiConfig.Provider,
-    selected: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    val shape = RoundedCornerShape(Radius.xl)
-    val titleColor = if (selected) MiuixPrimary else MaterialTheme.colorScheme.onSurface
-    Column(
-        modifier = modifier
-            .clip(shape)
-            .background(
-                if (selected) MiuixPrimary.copy(alpha = 0.10f)
-                else MaterialTheme.colorScheme.surface,
-            )
-            .border(
-                width = 0.5.dp,
-                color = if (selected) MiuixPrimary.copy(alpha = 0.35f)
-                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
-                shape = shape,
-            )
-            .selectable(
-                selected = selected,
-                role = Role.RadioButton,
-                onClick = onClick,
-            )
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = provider.name,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
-                color = titleColor,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            if (selected) {
-                Text("✓", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = MiuixPrimary)
-            }
-        }
-    }
-}
-
-/** 测试结果：成功 / 失败只区分语义，文案由请求结果给出。开局引导页复用同一份连接测试。 */
-internal sealed interface TestOutcome {
-    val message: String
-
-    data class Success(override val message: String) : TestOutcome
-
-    data class Failure(override val message: String) : TestOutcome
-}
-
-@Composable
-private fun TestResultRow(result: TestOutcome) {
-    val color = if (result is TestOutcome.Success) MiuixPrimary else AppleRed
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(
-            Modifier
-                .size(7.dp)
-                .clip(CircleShape)
-                .background(color),
-        )
-        Spacer(Modifier.width(10.dp))
-        Text(result.message, fontSize = 13.sp, lineHeight = 19.sp, color = color)
-    }
+    InputFieldRow(
+        label = label,
+        value = value,
+        onValueChange = onValueChange,
+        hint = hint,
+        masked = masked,
+        labelColor = MaterialTheme.colorScheme.onSurface,
+        inputColor = MaterialTheme.colorScheme.onSurface,
+        hintColor = TextSecondary,
+        cursorColor = MiuixPrimary,
+    )
 }
 
 /**
@@ -427,4 +325,13 @@ internal fun testConnection(url: String, apiKey: String, model: String): TestOut
     } catch (e: Exception) {
         TestOutcome.Failure("连接失败：" + (e.message ?: e.javaClass.simpleName))
     }
+}
+
+/** 测试结果：成功 / 失败只区分语义，文案由请求结果给出。开局引导页复用同一份连接测试。 */
+internal sealed interface TestOutcome {
+    val message: String
+
+    data class Success(override val message: String) : TestOutcome
+
+    data class Failure(override val message: String) : TestOutcome
 }

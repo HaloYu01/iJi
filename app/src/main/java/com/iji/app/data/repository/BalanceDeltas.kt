@@ -20,6 +20,7 @@ import com.iji.app.data.model.TransactionType
  *
  * 转账（[transferToAccount]）：转出账户 [account] 减、转入账户加；两者相同时视为内部调拨、
  * 余额总额不变，直接不动（否则先把余额扣成负数再加回来，中途失败就丢钱）。
+ * 手续费 [feeCents] 从**转出账户**额外扣除（提现 100 收 1 手续费 → 转出减 101、转入加 100）。
  *
  * @param reverse true = 撤回这笔的影响（删除时用），整体取反
  */
@@ -31,6 +32,7 @@ fun balanceDeltas(
     transferToAccount: String,
     splits: List<PaymentSplit>,
     refundedCents: Long = 0L,
+    feeCents: Long = 0L,
 ): List<Pair<String, Long>> {
     // reverse：把当初那笔的影响原样撤回，故整体取反
     val dir = if (reverse) -1L else 1L
@@ -67,7 +69,7 @@ fun balanceDeltas(
         val from = account.trim()
         val to = transferToAccount.trim()
         if (from.isBlank() || to.isBlank() || from == to) return emptyList()
-        return listOf(from to -amountCents * dir, to to amountCents * dir)
+        return listOf(from to -(amountCents + feeCents.coerceAtLeast(0L)) * dir, to to amountCents * dir)
     }
     if (account.isBlank()) return emptyList()
     val delta = when (type) {

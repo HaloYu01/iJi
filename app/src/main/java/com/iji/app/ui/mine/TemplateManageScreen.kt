@@ -1,6 +1,5 @@
 package com.iji.app.ui.mine
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -8,16 +7,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -25,21 +22,22 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.iji.app.data.repository.CategoryCatalog
 import com.iji.app.data.repository.TemplateRepository
 import com.iji.app.data.repository.TransactionTemplate
 import com.iji.app.ui.components.CategoryIconImage
+import com.iji.app.ui.components.IjiGlassBottomButton
+import com.iji.app.ui.components.glassBackdropRecord
+import com.iji.app.ui.components.rememberGlassBackdrop
 import com.iji.app.ui.components.formatMoney
 import com.iji.app.ui.components.ijiTopBarContentPadding
+import com.iji.app.ui.components.ijiPageBottomPadding
 import com.iji.app.ui.theme.IjiIconSize
 import com.iji.app.ui.theme.LocalDimens
-import com.iji.app.ui.theme.MiuixPrimary
 import com.iji.app.ui.theme.Radius
 import com.iji.app.ui.theme.TextSecondary
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -70,63 +68,61 @@ fun TemplateManageScreen(
         .collectAsStateWithLifecycle(initialValue = emptyList())
 
     MineSubPage(title = "记账模板", onBack = onBack) {
-        if (templates.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    "还没有模板\n把每天都要记的账（早餐、通勤…）固化成一键录入",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = TextSecondary,
-                )
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                contentPadding = PaddingValues(
-                    start = LocalDimens.current.screenPadding,
-                    end = LocalDimens.current.screenPadding,
-                    // 顶部让位给浮层顶栏（安全区 + 52dp 折叠态）
-                    top = ijiTopBarContentPadding(),
-                    bottom = 16.dp,
-                ),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                items(templates, key = { it.id }) { t ->
-                    TemplateRow(
-                        template = t,
-                        onClick = { onEditTemplate(t.id) },
+        // 主操作钉底悬浮（玻璃采样只录内容列，按钮在页面里随转场滑入滑出）：
+        // 底部不垫任何块，内容从按钮下穿过；
+        // 列表尾部留出按钮穿越高度，最后一条不会被按在按钮下面
+        val contentGlass = rememberGlassBackdrop()
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+        ) {
+            if (templates.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .glassBackdropRecord(contentGlass),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        "还没有模板\n把每天都要记的账（早餐、通勤…）固化成一键录入",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary,
                     )
                 }
-                item { Spacer(Modifier.height(16.dp)) }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .glassBackdropRecord(contentGlass),
+                    contentPadding = PaddingValues(
+                        start = LocalDimens.current.screenPadding,
+                        end = LocalDimens.current.screenPadding,
+                        // 顶部让位给浮层顶栏（安全区 + 52dp 折叠态）
+                        top = ijiTopBarContentPadding(),
+                        bottom = ijiPageBottomPadding(96.dp),
+                    ),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    items(templates, key = { it.id }) { t ->
+                        TemplateRow(
+                            template = t,
+                            onClick = { onEditTemplate(t.id) },
+                        )
+                    }
+                }
             }
-        }
 
-        // 新建模板
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = LocalDimens.current.screenPadding, vertical = 16.dp)
-                .clip(RoundedCornerShape(Radius.xl))
-                .background(MiuixPrimary)
-                .clickable(onClick = onCreateTemplate)
-                .padding(vertical = 14.dp),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                Icons.Default.Add,
-                contentDescription = null,
-                tint = Color.White,
-                modifier = Modifier.size(20.dp),
+            IjiGlassBottomButton(
+                text = "新建模板",
+                onClick = onCreateTemplate,
+                backdrop = contentGlass.backdrop,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = LocalDimens.current.screenPadding)
+                    .navigationBarsPadding()
+                    .padding(bottom = 10.dp),
             )
-            Spacer(Modifier.width(6.dp))
-            Text("新建模板", color = Color.White, fontWeight = FontWeight.Medium)
         }
     }
 }

@@ -27,10 +27,13 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -96,6 +99,12 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 /** 外层为阴影预留的内缩；外部按占位槽真实位置摆放本控件时需减掉它。跨模块须 public。 */
 val LiquidGlassDropdownShadowPadding = 24.dp
 
+/**
+ * 面板容器 alpha（[controlAlpha]）的饱和点：f≥该值后面板完全不透明。触发器玻璃的
+ * 让位淡出（LiquidTopBarButton.menuFraction）必须用同一节奏，两侧玻璃交叉时总量守恒。
+ */
+internal const val DropdownControlAlphaSaturation = 0.3f
+
 /** 收起态圆形按钮直径，也是容器变换的起点尺寸 */
 private val ButtonDiameter = 42.dp
 
@@ -134,6 +143,13 @@ fun LiquidGlassDropdownMenu(
     // 本工程适配：面板对齐侧。上游 hardcode TopEnd（顶栏右上角）；本工程左上角锚定
     // （账本圆钮）传 true → 面板 TopStart 对齐、锚点迁移方向对称翻转
     panelAlignStart: Boolean = false,
+    // 本工程适配：面板高度上限。非 null 时选项超出则面板内部滚动（Nexio AI 页
+    // OverlayDropdownMenu 的 maxHeight 口径），null 保持上游「面板随内容撑高」行为
+    maxPanelHeight: Dp? = null,
+    // 本工程适配：跟手滑选开关（2026-12-04 引导页定案「滑动就是滚动、点按才选中」）。
+    // false 时走「一屏装不下」的分支：位移超 slop 判为滚动、只有点按才执行选项，
+    // 默认 true 保持上游无长按门槛的滑选手感
+    dragSelectEnabled: Boolean = true,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val isLightTheme = !isAppDarkTheme()
@@ -152,6 +168,8 @@ fun LiquidGlassDropdownMenu(
     var hasOpened by remember { mutableStateOf(false) }
     // 跟手滑选：菜单项各自登记位置，手势逐帧命中测试
     val dragSelectState = remember { DropdownPanelDragSelectState() }
+    // 关闭滑选 = 永远走「位移超 slop 归滚动、仅点按执行」的分支（fitsOnScreen 同包可写）
+    dragSelectState.fitsOnScreen = dragSelectEnabled
 
     // 预测性返回：始终注册（否则动画未播完时立即返回会抓不到手势）。⚠️ handler 与进度读取
     // 必须绑定同一份状态，拆开会导致跟手动画失效。
@@ -222,11 +240,17 @@ fun LiquidGlassDropdownMenu(
             settleBounce.snapTo(0f)
         } else {
             val exitEasing = CubicBezierEasing(0.0f, 0.0f, 0.0f, 1.0f)
+            // 归零 snapTo 必须放进各自动画完成之后：放在 launch 外会同步打断刚启动的
+            // animateTo，收起动画从未播放过、面板瞬间消失（本工程修复，上游无此笔误）
             launch {
                 fraction.animateTo(
                     0f,
-                    spring(dampingRatio = 0.85f, stiffness = 650f, visibilityThreshold = 0.0001f)
+                    // 收敛阈值放宽到 0.001：弹簧 0.85/650 收敛到 0.0001 约需 420ms，超出
+                    // popup 宿主 DropdownExitMs+32ms 的卸载窗口会留下残值；残值靠下方
+                    // snapTo 补齐，视觉节奏不变
+                    spring(dampingRatio = 0.85f, stiffness = 650f, visibilityThreshold = 0.001f)
                 )
+                fraction.snapTo(0f)
             }
             launch {
                 settleBounce.snapTo(1f)
@@ -234,11 +258,10 @@ fun LiquidGlassDropdownMenu(
                     0f,
                     spring(dampingRatio = 0.6f, stiffness = 600f, visibilityThreshold = 0.0001f)
                 )
+                settleBounce.snapTo(0f)
             }
             originProgress.animateTo(0f, tween(DropdownExitMs, easing = exitEasing))
-            fraction.snapTo(0f)
             originProgress.snapTo(0f)
-            settleBounce.snapTo(0f)
         }
     }
 
@@ -249,7 +272,7 @@ fun LiquidGlassDropdownMenu(
     // 收起尾段整体淡出（f<0.3 → 0）：popup 架构下页面自有触发器承担静止态，
     // 控件收到底时必须完全隐形——绝不出现「小圈玻璃」残影（用户要求）。
     // 展开侧同理：面板从触发器位置淡入生长，与触发器图标/文字形成衔接。
-    val controlAlpha = (f / 0.3f).coerceIn(0f, 1f)
+    val controlAlpha = (f / DropdownControlAlphaSaturation).coerceIn(0f, 1f)
     // 模糊与折射都随展开进度走，共用同一组 8 档量化：effects lambda 换引用才重算，
     // 每帧换引用会让节点每帧重建 RenderEffect。
     val blurStep = (f.coerceIn(0f, 1f) * 8f).roundToInt()
@@ -263,6 +286,9 @@ fun LiquidGlassDropdownMenu(
     }
     // 面板自然高度：由容器内的内容以全尺寸测量得到，作为高度插值终点
     var panelHeightPx by remember { mutableIntStateOf(0) }
+    // 钳高滚动容器的位置：每次展开回到顶部，避免沿用上一次滚到的位置
+    val panelScroll = rememberScrollState()
+    LaunchedEffect(show) { if (show) panelScroll.scrollTo(0) }
     val targetHeight = if (panelHeightPx > 0) {
         with(LocalDensity.current) { panelHeightPx.toDp() }
     } else {
@@ -412,7 +438,17 @@ fun LiquidGlassDropdownMenu(
                     .align(Alignment.Center)
                     .requiredWidth(PanelWidth)
                     .wrapContentHeight(align = Alignment.CenterVertically, unbounded = true)
+                    // onSizeChanged 必须在钳高链外侧：verticalScroll 测内层时把高度上限解为
+                    // 无限，内侧的 onSizeChanged 会报全部选项的自然总高而非钳后高，容器被
+                    // 撑爆后内容在容器里居中 → 面板上半空白（日期 28 项时必现）
                     .onSizeChanged { panelHeightPx = it.height }
+                    .then(
+                        if (maxPanelHeight != null) {
+                            Modifier.heightIn(max = maxPanelHeight).verticalScroll(panelScroll)
+                        } else {
+                            Modifier
+                        },
+                    )
                     .graphicsLayer {
                         // 内容可见窗口：f<0.3 全隐、f>0.7 全显
                         alpha = ((f - 0.3f) / 0.4f).coerceIn(0f, 1f)

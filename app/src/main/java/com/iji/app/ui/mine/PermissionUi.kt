@@ -64,7 +64,6 @@ internal val PermissionRequiredKeys = listOf(KEY_ACCESSIBILITY, KEY_NOTIFICATION
 /** 只影响「被杀后还能不能自己回来」，不算必需权限 */
 internal val PermissionBackgroundKeys = listOf(
     KEY_AUTOSTART,
-    KEY_MIUI_POWER,
     KEY_BATTERY,
     KEY_BACKGROUND,
 )
@@ -78,7 +77,6 @@ internal fun permissionTitle(key: String): String = when (key) {
     KEY_NOTIFICATION -> "通知权限"
     KEY_OVERLAY -> "悬浮窗权限"
     KEY_AUTOSTART -> "自启动与后台运行"
-    KEY_MIUI_POWER -> "省电策略（HyperOS）"
     KEY_BATTERY -> "忽略电池优化"
     KEY_BACKGROUND -> "后台运行限制"
     KEY_SHIZUKU -> "Shizuku（可选增强）"
@@ -91,7 +89,6 @@ internal fun permissionIcon(key: String): ImageVector = when (key) {
     KEY_NOTIFICATION -> MiuixIcons.Alarm
     KEY_OVERLAY -> MiuixIcons.Notes
     KEY_AUTOSTART -> MiuixIcons.Background
-    KEY_MIUI_POWER -> MiuixIcons.Tune
     KEY_BATTERY -> MiuixIcons.Stopwatch
     KEY_BACKGROUND -> MiuixIcons.Settings
     KEY_SHIZUKU -> MiuixIcons.ScreenCapture
@@ -125,7 +122,7 @@ internal fun PermissionSummaryCard(
                 Text(
                     title,
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Medium,
                     color = if (ok) IncomeGreen else MaterialTheme.colorScheme.error,
                 )
                 Spacer(Modifier.height(4.dp))
@@ -239,11 +236,12 @@ internal fun PermissionSection(
 }
 
 /**
- * 省电策略人工确认弹窗：PowerKeeper 档位没有读取接口，跳转设置页后只能由用户口头确认。
- * 「已完成」写入确认状态；「还没设置」只关闭弹窗，状态行保持未确认，下次可再来。
+ * 忽略电池优化确认弹窗：系统授权框点完回到 app 后给一个明确的确认闭环。
+ * 「已完成」重查状态（以系统自动检测为准，没授权成功会保持「去开启」）；
+ * 「还没设置」仅关闭弹窗，下次点行可再来。
  */
 @Composable
-internal fun MiuiPowerConfirmDialog(
+internal fun BatteryOptConfirmDialog(
     show: Boolean,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
@@ -251,9 +249,9 @@ internal fun MiuiPowerConfirmDialog(
     IjiDialog(
         show = show,
         onDismissRequest = onDismiss,
-        title = "确认省电策略",
-        summary = "是否已将本应用的省电策略设为「无限制」？" +
-            "设置后 HyperOS 不会限制本应用后台运行。",
+        title = "确认忽略电池优化",
+        summary = "是否已允许本应用忽略电池优化？" +
+            "允许后锁屏时提醒不会被推迟。",
         dismissText = "还没设置",
         confirmText = "已完成",
         onConfirm = onConfirm,

@@ -68,13 +68,17 @@ import com.iji.app.data.model.Currency
 import com.iji.app.data.model.CurrencyDisplay
 import com.iji.app.data.model.ReimburseState
 import com.iji.app.data.model.Transaction
+import com.iji.app.data.model.label
 import com.iji.app.data.model.netCents
 import com.iji.app.data.model.TransactionType
 import com.iji.app.data.repository.CategoryCatalog
+import com.iji.app.data.repository.SettingsRepository
 import com.iji.app.data.repository.TagStore
 import com.iji.app.ui.add.AddTransactionSheet
+import com.iji.app.ui.assets.borrowDirectionOfCategory
 import com.iji.app.ui.components.AccountIconImage
 import com.iji.app.ui.components.AttachmentViewerDialog
+import com.iji.app.ui.components.ChoiceRow
 import com.iji.app.ui.components.CategoryPickerGrid
 import com.iji.app.ui.components.CategoryIconImage
 import com.iji.app.ui.components.ContentState
@@ -88,16 +92,23 @@ import com.iji.app.ui.components.RegisterOverlayBackLayer
 import com.iji.app.ui.components.StateView
 import com.iji.app.ui.components.formatMoney
 import com.iji.app.ui.components.formatSignedMoney
+import com.iji.app.ui.components.formatTime
+import com.iji.app.ui.components.ijiGlassSheetSurface
 import com.iji.app.ui.components.ijiIconFocusRing
 import com.iji.app.ui.components.ijiTopBarContentPadding
+import com.iji.app.ui.components.ijiPageBottomPadding
+import com.iji.app.ui.components.topbar.LiquidTopBarButton
+import com.iji.app.ui.effects.glass.LocalAppBackdrop
 import com.iji.app.ui.components.parseCents
 import com.iji.app.ui.components.sanitizeAmountInput
+import com.iji.app.ui.mine.LocalSubPageTopBarBackdrop
 import com.iji.app.ui.mine.MineSubPage
 import com.iji.app.ui.theme.AppleRed
 import com.iji.app.ui.theme.ExpenseAmount
 import com.iji.app.ui.theme.IjiIconSize
 import com.iji.app.ui.theme.IncomeGreen
 import com.iji.app.ui.theme.LocalDimens
+import com.iji.app.ui.components.ijiSwitchColors
 import com.iji.app.ui.theme.MiuixPrimary
 import com.iji.app.ui.theme.Radius
 import com.iji.app.ui.theme.TextSecondary
@@ -108,7 +119,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.NumberPicker
 import top.yukonga.miuix.kmp.basic.Switch
 import top.yukonga.miuix.kmp.overlay.OverlayBottomSheet
@@ -172,18 +182,15 @@ fun BillDetailScreen(
         title = "账单详情",
         onBack = onBack,
         endAction = if (bill != null) {
-            {
-                IconButton(
+            { backdropAlpha, shadowAlpha ->
+                LiquidTopBarButton(
                     onClick = { confirmingDelete = true },
-                    modifier = Modifier.minTouchTarget().ijiIconFocusRing(),
-                ) {
-                    Icon(
-                        MiuixIcons.Delete,
-                        contentDescription = "删除",
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(IjiIconSize.Action),
-                    )
-                }
+                    icon = MiuixIcons.Delete,
+                    contentDescription = "删除",
+                    backdrop = LocalSubPageTopBarBackdrop.current,
+                    backdropAlpha = backdropAlpha,
+                    shadowAlpha = shadowAlpha,
+                )
             }
         } else {
             null
@@ -363,6 +370,7 @@ fun BillDetailScreen(
                     ledgerId = draft.ledgerId, transferToAccount = draft.transferToAccount,
                     splits = draft.splits,
                     minuteOfDay = draft.minuteOfDay,
+                    feeCents = draft.feeCents,
                 )
                 editing = false
             },
@@ -441,6 +449,7 @@ private fun MainViewModel.applyEdit(old: Transaction, new: Transaction) {
         transferToAccount = new.transferToAccount,
         splits = new.splits,
         minuteOfDay = new.minuteOfDay,
+        feeCents = new.feeCents,
     )
 }
 
@@ -464,6 +473,7 @@ private fun BillDetailBody(
     modifier: Modifier = Modifier,
 ) {
     val currency = currencyOf(app, tx.ledgerId)
+    val is24Hour = SettingsRepository.getIs24Hour(LocalContext.current)
     val openFirstAttachment: () -> Unit = { onOpenAttachment(0) }
     // 关联账单：跨账本按 id 取，对方被删除后自动从列表里消失（弱引用）
     val linkedIds = tx.relatedIds
@@ -471,6 +481,8 @@ private fun BillDetailBody(
         .collectAsStateWithLifecycle(initialValue = emptyList())
     // 关联账单的查看弹窗：点「关联账单」行打开；勾选/取消走行尾「管理」的编辑器
     var viewingLinked by remember { mutableStateOf(false) }
+    // 报销 / 垫付状态选择弹窗：点「报销」行打开，点选即生效
+    var showReimburseDialog by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = modifier.fillMaxSize(),
@@ -478,7 +490,7 @@ private fun BillDetailBody(
             start = LocalDimens.current.screenPadding,
             end = LocalDimens.current.screenPadding,
             top = ijiTopBarContentPadding(),
-            bottom = 16.dp,
+            bottom = ijiPageBottomPadding(16.dp),
         ),
         verticalArrangement = Arrangement.spacedBy(LocalDimens.current.cardGap),
     ) {
@@ -497,10 +509,8 @@ private fun BillDetailBody(
                     label = "账单日期",
                     value = buildString {
                         append(tx.date)
-                        if (tx.minuteOfDay >= 0) {
-                            append(' ')
-                            append("%02d:%02d".format(tx.minuteOfDay / 60, tx.minuteOfDay % 60))
-                        }
+                        val time = formatTime(tx.minuteOfDay, is24Hour)
+                        if (time.isNotEmpty()) append(' ').append(time)
                     },
                     onClick = onEditDate,
                     chevron = true,
@@ -630,6 +640,14 @@ private fun BillDetailBody(
                         },
                     )
                 }
+                if (tx.type == TransactionType.TRANSFER && tx.feeCents > 0L) {
+                    IjiSettingsDivider()
+                    DetailRow(
+                        label = "手续费",
+                        value = "${formatMoney(tx.feeCents, currency)}（转出共 " +
+                            "${formatMoney(tx.amountCents + tx.feeCents, currency)}）",
+                    )
+                }
                 if (tx.counterparty.isNotBlank()) {
                     IjiSettingsDivider()
                     DetailRow(
@@ -657,13 +675,20 @@ private fun BillDetailBody(
         // 「关联账单」行上的笔数就是存在关联的唯一提示
         item(key = "flags") {
             DetailCard {
-                DetailSwitchRow(
-                    label = "报销",
-                    subtitle = reimburseHint(tx),
-                    checked = tx.reimburse,
-                    onCheckedChange = { app.setBillDetails(tx, reimburse = it) },
-                )
-                IjiSettingsDivider()
+                // 报销状态：与记一笔面板同一套状态机（点行弹状态选择）。
+                // 仅普通支出显示——借入 / 借出行的状态归借贷状态机管，别从这里改乱
+                if (tx.type == TransactionType.EXPENSE &&
+                    borrowDirectionOfCategory(tx.categoryId) == null
+                ) {
+                    DetailRow(
+                        label = "报销",
+                        value = tx.reimburseState.label,
+                        muted = tx.reimburseState == ReimburseState.NONE,
+                        onClick = { showReimburseDialog = true },
+                        chevron = true,
+                    )
+                    IjiSettingsDivider()
+                }
                 DetailSwitchRow(
                     label = "不计入预算",
                     subtitle = "仍计入收支统计，只是不推进预算",
@@ -676,6 +701,32 @@ private fun BillDetailBody(
                     subtitle = "统计里完全排除这笔（如报销款、内部调拨）",
                     checked = tx.excludeFromStats,
                     onCheckedChange = { app.setBillDetails(tx, excludeFromStats = it) },
+                )
+            }
+        }
+    }
+
+    // 报销 / 垫付状态：与记一笔面板同一套状态机；点选即生效并关闭，「不涉及」即清除
+    IjiDialog(
+        show = showReimburseDialog,
+        onDismissRequest = { showReimburseDialog = false },
+        title = "报销 / 垫付",
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            ReimburseState.entries.forEach { state ->
+                ChoiceRow(
+                    selected = tx.reimburseState == state,
+                    title = state.label,
+                    subtitle = when (state) {
+                        ReimburseState.NONE -> "这笔与报销 / 垫付无关"
+                        ReimburseState.PENDING -> "钱还没收回 / 没报下来，计入待收回"
+                        ReimburseState.PENDING_CONFIRM -> "对方说已给，等我确认到账"
+                        ReimburseState.SETTLED -> "款已到账，核销完成"
+                    },
+                    onClick = {
+                        app.setBillDetails(tx, reimburseState = state)
+                        showReimburseDialog = false
+                    },
                 )
             }
         }
@@ -712,6 +763,7 @@ private fun BillDetailBody(
 /** 关联账单查看弹窗里的一行：左分类·备注+日期，右金额；点进那一笔的详情 */
 @Composable
 private fun LinkedBillViewRow(tx: Transaction, currency: Currency, onClick: () -> Unit) {
+    val is24Hour = SettingsRepository.getIs24Hour(LocalContext.current)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -732,9 +784,8 @@ private fun LinkedBillViewRow(tx: Transaction, currency: Currency, onClick: () -
             Text(
                 text = buildString {
                     append(tx.date)
-                    if (tx.minuteOfDay >= 0) {
-                        append(" %02d:%02d".format(tx.minuteOfDay / 60, tx.minuteOfDay % 60))
-                    }
+                    val time = formatTime(tx.minuteOfDay, is24Hour)
+                    if (time.isNotEmpty()) append(' ').append(time)
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = TextSecondary,
@@ -757,21 +808,6 @@ private fun LinkedBillViewRow(tx: Transaction, currency: Currency, onClick: () -
             tint = TextSecondary,
             modifier = Modifier.size(18.dp),
         )
-    }
-}
-
-/** 报销行说明：把「标记」与「核销状态」分开说，别让人以为拨开关就结清了 */
-private fun reimburseHint(tx: Transaction): String {
-    val state = when (tx.reimburseState) {
-        ReimburseState.NONE -> "不涉及"
-        ReimburseState.PENDING -> "待处理"
-        ReimburseState.PENDING_CONFIRM -> "待确认"
-        ReimburseState.SETTLED -> "已结清"
-    }
-    return if (tx.reimburseState == ReimburseState.NONE) {
-        "归入报销列，便于后续核对"
-    } else {
-        "报销列 · $state"
     }
 }
 
@@ -828,7 +864,7 @@ private fun AmountCard(
                     Text(
                         text = categoryLabel,
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -851,7 +887,7 @@ private fun AmountCard(
                 // 32sp：仍是这一屏最大的字，右锚与左侧图标构成两端的视觉配重
                 fontSize = 32.sp,
                 lineHeight = 38.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Medium,
                 color = amountColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -968,7 +1004,11 @@ private fun DetailSwitchRow(
             )
         }
         Spacer(Modifier.width(12.dp))
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = ijiSwitchColors(),
+        )
     }
 }
 
@@ -1084,6 +1124,10 @@ private fun BillEditSheet(
         title = null,
         // 抽屉不代劳系统栏：自己避让手势条，键盘弹出时整块上浮（标签自定义输入要用）
         defaultWindowInsetsPadding = false,
+        // 液态玻璃容器（同记一笔抽屉）：透明底让位给根 modifier 的玻璃面，
+        // 圆角由玻璃面按 NexioSchedule 口径随屏幕圆角
+        backgroundColor = Color.Transparent,
+        modifier = Modifier.ijiGlassSheetSurface(LocalAppBackdrop.current),
     ) {
         Box(
             modifier = Modifier
@@ -1108,7 +1152,7 @@ private fun SheetHeader(title: String, trailing: (@Composable () -> Unit)? = nul
         Text(
             text = title,
             style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Medium,
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.weight(1f),
         )
@@ -1136,7 +1180,7 @@ private fun AmountEditor(
         ) {
             Text(
                 text = draft.ifEmpty { "0" },
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Medium),
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -1211,6 +1255,7 @@ private fun DateEditor(
     onDone: (LocalDate, Int) -> Unit,
 ) {
     val today = remember { LocalDate.now() }
+    val is24Hour = SettingsRepository.getIs24Hour(LocalContext.current)
     // 近一年足够补记；今天在最上面，往下越来越早
     val days = remember(today) { (0..400).map { today.minusDays(it.toLong()) } }
     var dayIndex by remember {
@@ -1243,7 +1288,7 @@ private fun DateEditor(
                     precise = true
                 },
                 range = 0 until 24 * 60,
-                label = { "%02d:%02d".format(it / 60, it % 60) },
+                label = { formatTime(it, is24Hour) },
                 visibleItemCount = 3,
                 itemHeight = 46.dp,
                 textStyle = MiuixTheme.textStyles.title3,
@@ -1323,7 +1368,7 @@ private fun OptionEditor(
                         Text(
                             text = option,
                             style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
                             color = if (isSelected) MiuixPrimary else MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -1400,7 +1445,7 @@ private fun ChoiceChip(text: String, selected: Boolean, onClick: () -> Unit) {
             text = text,
             style = MaterialTheme.typography.bodySmall,
             color = if (selected) MiuixPrimary else TextSecondary,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
         )
     }
 }
@@ -1465,7 +1510,7 @@ private fun TagsEditor(
                         text = tag,
                         style = MaterialTheme.typography.bodySmall,
                         color = if (selected) MiuixPrimary else TextSecondary,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
                     )
                 }
             }
@@ -1597,6 +1642,7 @@ private fun RelatedEditor(
     app: MainViewModel,
     onDone: (List<Long>) -> Unit,
 ) {
+    val is24Hour = SettingsRepository.getIs24Hour(LocalContext.current)
     var picked by remember { mutableStateOf(tx.relatedIds) }
     var query by remember { mutableStateOf("") }
     val all by app.transactions.collectAsStateWithLifecycle()
@@ -1684,9 +1730,8 @@ private fun RelatedEditor(
                             Text(
                                 text = buildString {
                                     append(other.date)
-                                    if (other.minuteOfDay >= 0) {
-                                        append(" %02d:%02d".format(other.minuteOfDay / 60, other.minuteOfDay % 60))
-                                    }
+                                    val time = formatTime(other.minuteOfDay, is24Hour)
+                                    if (time.isNotEmpty()) append(' ').append(time)
                                     if (other.account.isNotBlank()) append(" · ${other.account}")
                                 },
                                 style = MaterialTheme.typography.bodySmall,

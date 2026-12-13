@@ -24,6 +24,7 @@ import com.iji.app.autorecord.AutoRecordStore
 import com.iji.app.ui.components.IjiSettingsDropdownRow
 import com.iji.app.ui.components.IjiSettingsSection
 import com.iji.app.ui.components.ijiTopBarContentPadding
+import com.iji.app.ui.components.ijiPageBottomPadding
 import com.iji.app.ui.theme.LocalDimens
 import com.iji.app.ui.util.sharedMainViewModel
 
@@ -55,7 +56,7 @@ fun AutoRulesScreen(onBack: () -> Unit) {
                 // 必须在 verticalScroll 之前：先缩小滚动视口，聚焦的输入框才会被滚到键盘之上
                 .imePadding()
                 .verticalScroll(rememberScrollState())
-                .padding(top = ijiTopBarContentPadding(), bottom = 32.dp)
+                .padding(top = ijiTopBarContentPadding(), bottom = ijiPageBottomPadding(32.dp))
                 .padding(horizontal = LocalDimens.current.screenPadding),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {

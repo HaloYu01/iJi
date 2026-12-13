@@ -354,6 +354,13 @@ fun CollapsibleTopBar(
     showLargeTitle: Boolean? = null,
     showSmallTitle: Boolean? = null,
     showShadow: Boolean? = null,
+    /**
+     * true = 顶栏离开展开静息态（折叠中/已折叠）即点亮按钮玻璃材质。
+     *
+     * 子页短内容页拖拽折叠时内容没有滚动（contentOffset 不动），玻璃只能由折叠进度驱动；
+     * 主 tab 页保持按内容滚动 10dp 点亮，不传即可。
+     */
+    glassOnCollapse: Boolean = false,
     showGradientOverlay: Boolean = true,
     /** 标题色；默认随主题。WebView 页可按页面顶色传黑白 */
     titleColor: Color = MiuixTheme.colorScheme.onSurface,
@@ -423,9 +430,11 @@ fun CollapsibleTopBar(
     // 最近一次上报给 scrollBehavior / contentPadding 的顶栏高度，避免同值重复写状态
     val lastReportedHeight = remember { intArrayOf(-1) }
     val scrollShadowThresholdPx = with(density) { 10.dp.toPx() }
-    val showButtonShadow = remember(scrollBehavior, showShadow, effectiveShowLargeTitle, overScrollState.offset) {
+    val showButtonShadow = remember(scrollBehavior, showShadow, glassOnCollapse, effectiveShowLargeTitle, overScrollState.offset) {
         derivedStateOf {
             if (showShadow != null) return@derivedStateOf showShadow
+            // 折叠中/已折叠：短内容页拖拽折叠时 contentOffset 不动，材质由折叠进度点亮
+            if (glassOnCollapse && (state?.collapsedFraction ?: 0f) > 0.05f) return@derivedStateOf true
             val contentOffset = scrollBehavior?.state?.contentOffset ?: 0f
             val overscrollOffset = overScrollState.offset
             // 正常滚动检测：内容滚动超过 10dp 即触发（阈值调低，更易触发）
@@ -582,7 +591,7 @@ fun CollapsibleTopBar(
                             Text(
                                 text = largeTitle,
                                 color = MiuixTheme.colorScheme.onSurface,
-                                fontSize = 30.sp,
+                                fontSize = 32.sp,
                                 fontWeight = FontWeight.Normal,
                             )
                         }

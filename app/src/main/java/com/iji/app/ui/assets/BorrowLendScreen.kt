@@ -51,6 +51,7 @@ import com.iji.app.ui.components.IjiTextAction
 import com.iji.app.ui.components.StateView
 import com.iji.app.ui.components.SubPageTopBar
 import com.iji.app.ui.components.formatMoney
+import com.iji.app.ui.components.ijiPageBottomPadding
 import com.iji.app.ui.theme.AppleOrange
 import com.iji.app.ui.theme.AppleRed
 import com.iji.app.ui.theme.IjiIconSize
@@ -127,7 +128,7 @@ fun BorrowLendScreen(
                 start = LocalDimens.current.screenPadding,
                 end = LocalDimens.current.screenPadding,
                 top = 10.dp,
-                bottom = 32.dp,
+                bottom = ijiPageBottomPadding(32.dp),
             ),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -268,7 +269,7 @@ private fun BorrowOrderRow(
                 Text(
                     formatMoney(tx.amountCents),
                     style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Medium,
                     maxLines = 1,
                 )
                 Spacer(Modifier.height(3.dp))

@@ -8,9 +8,9 @@ import org.junit.Test
 /**
  * 「检查更新」的纯逻辑单测。
  *
- * 更新源是 Gitee Releases 接口（tag_name / assets）。版本比较、x.x.x 格式与字段映射
- * 一旦写错，用户会被误导成「已经最新」或者下载到错的文件（比如把 Release 里附带的
- * 校验文件当安装包）——这几件事必须有测试锁住。
+ * 更新源是 GitHub 与 Gitee 的 Releases 接口（两家 tag_name / assets 字段同构）。版本比较、
+ * x.x.x 格式与字段映射一旦写错，用户会被误导成「已经最新」或者下载到错的文件（比如把
+ * Release 里附带的校验文件当安装包）；双源取最新版的合并逻辑写错会报错版本——都必须有测试锁住。
  */
 class UpdateCheckerTest {
 
@@ -48,17 +48,21 @@ class UpdateCheckerTest {
     // ── 内置更新源 ──
 
     @Test
-    fun defaultFeed_isBuiltInGiteeRepo() {
+    fun feeds_areBuiltInGithubAndGiteeRepos() {
+        assertEquals(
+            "https://api.github.com/repos/HaloYu01/iJi/releases/latest",
+            UpdateChecker.GITHUB_FEED,
+        )
         assertEquals(
             "https://gitee.com/api/v5/repos/HaloYu01/iJi-release/releases/latest",
-            UpdateChecker.DEFAULT_FEED,
+            UpdateChecker.GITEE_FEED,
         )
     }
 
-    // ── Gitee Releases 协议解析 ──
+    // ── Releases 协议解析（GitHub / Gitee 通用）──
 
     @Test
-    fun parseFeed_giteePayloadMapsAllFields() {
+    fun parseFeed_releasePayloadMapsAllFields() {
         val json = """
             {
               "tag_name": "v2.0.0",
@@ -78,13 +82,13 @@ class UpdateCheckerTest {
         assertEquals("https://gitee.com/a/iji-2.0.0.apk", info.downloadUrl)
         assertEquals("iji-2.0.0.apk", info.fileName)
         assertEquals(12345678L, info.sizeBytes)
-        // Gitee 接口不带哈希
+        // Release 接口不带哈希
         assertEquals(null, info.sha256)
         assertTrue(info.hasApk)
     }
 
     @Test
-    fun parseFeed_giteeWithoutApkFallsBackToFirstAsset() {
+    fun parseFeed_releaseWithoutApkFallsBackToFirstAsset() {
         val json = """
             {"tag_name":"2.0.0","body":"",
              "assets":[{"name":"iji.zip","size":1,"browser_download_url":"https://gitee.com/a/iji.zip"}]}
@@ -95,13 +99,13 @@ class UpdateCheckerTest {
     }
 
     @Test
-    fun parseFeed_giteeWithoutAssetsFails() {
+    fun parseFeed_releaseWithoutAssetsFails() {
         val result = UpdateChecker.parseFeed("""{"tag_name":"v2.0.0","body":""}""", "1.1.0")
         assertTrue((result as UpdateChecker.CheckResult.Failed).reason.contains("下载地址"))
     }
 
     @Test
-    fun parseFeed_giteeMissingVersionFails() {
+    fun parseFeed_releaseMissingVersionFails() {
         val result = UpdateChecker.parseFeed(
             """{"assets":[{"name":"a.apk","browser_download_url":"https://gitee.com/a.apk"}]}""",
             "1.1.0",
@@ -110,14 +114,14 @@ class UpdateCheckerTest {
     }
 
     @Test
-    fun parseFeed_giteeSameOrOlderIsUpToDate() {
+    fun parseFeed_releaseSameOrOlderIsUpToDate() {
         val body = """{"tag_name":"v1.2.0","assets":[{"name":"a.apk","browser_download_url":"https://gitee.com/a.apk"}]}"""
         assertEquals(UpdateChecker.CheckResult.UpToDate, UpdateChecker.parseFeed(body, "1.2.0"))
         assertEquals(UpdateChecker.CheckResult.UpToDate, UpdateChecker.parseFeed(body, "1.3.0"))
     }
 
     @Test
-    fun parseFeed_giteeRejectsNonSemverTag() {
+    fun parseFeed_releaseRejectsNonSemverTag() {
         // 约定只有 x.x.x；带后缀的 tag 一律拒绝，不能截断后误判
         for (tag in listOf("v1.0.0-beta", "1.0", "beta")) {
             val json = """{"tag_name":"$tag","assets":[{"name":"a.apk","browser_download_url":"https://gitee.com/a.apk"}]}"""
@@ -137,5 +141,69 @@ class UpdateCheckerTest {
         assertTrue(UpdateChecker.httpFailureReason(404).contains("404"))
         assertTrue(UpdateChecker.httpFailureReason(503).contains("503"))
         assertEquals("检查更新失败，请稍后重试", UpdateChecker.FAILURE_HINT)
+    }
+
+    // ── 双源结论合成（merge）──
+
+    private fun feed(label: String) = UpdateChecker.Feed(label, "https://example.com/$label")
+
+    private fun available(version: String) = UpdateChecker.CheckResult.Available(
+        UpdateChecker.UpdateInfo(version, "n", "https://example.com/a.apk", "a.apk"),
+    )
+
+    @Test
+    fun merge_picksNewestVersionAcrossSources() {
+        // 两边都在线但版本不同步：提示版本号更新的那个，慢同步的一侧不能拖后腿
+        val merged = UpdateChecker.merge(
+            listOf(feed("GitHub") to available("1.0.4"), feed("Gitee") to available("1.0.5")),
+        )
+        assertEquals("1.0.5", (merged as UpdateChecker.CheckResult.Available).info.version)
+    }
+
+    @Test
+    fun merge_versionTieKeepsEarlierSource() {
+        val merged = UpdateChecker.merge(
+            listOf(feed("GitHub") to available("1.0.5"), feed("Gitee") to available("1.0.5")),
+        )
+        assertEquals("1.0.5", (merged as UpdateChecker.CheckResult.Available).info.version)
+    }
+
+    @Test
+    fun merge_oneSourceFailedStillReportsTheOther() {
+        val merged = UpdateChecker.merge(
+            listOf(
+                feed("GitHub") to UpdateChecker.CheckResult.Failed("请求超时（4 秒）"),
+                feed("Gitee") to available("1.0.5"),
+            ),
+        )
+        assertEquals("1.0.5", (merged as UpdateChecker.CheckResult.Available).info.version)
+    }
+
+    @Test
+    fun merge_upToDateBeatsFailure() {
+        // 一路确认已最新就足以下结论，别把限频 / 抖动报成故障
+        val merged = UpdateChecker.merge(
+            listOf(
+                feed("GitHub") to UpdateChecker.CheckResult.UpToDate,
+                feed("Gitee") to UpdateChecker.CheckResult.Failed("更新源不存在（HTTP 404）"),
+            ),
+        )
+        assertEquals(UpdateChecker.CheckResult.UpToDate, merged)
+    }
+
+    @Test
+    fun merge_allFailedListsEverySourceReason() {
+        val merged = UpdateChecker.merge(
+            listOf(
+                feed("GitHub") to UpdateChecker.CheckResult.Failed("请求超时（4 秒）"),
+                feed("Gitee") to UpdateChecker.CheckResult.Failed("更新源返回 HTTP 404"),
+            ),
+        )
+        val reason = (merged as UpdateChecker.CheckResult.Failed).reason
+        assertTrue(reason.startsWith(UpdateChecker.FAILURE_HINT))
+        assertTrue(reason.contains("GitHub"))
+        assertTrue(reason.contains("请求超时"))
+        assertTrue(reason.contains("Gitee"))
+        assertTrue(reason.contains("404"))
     }
 }

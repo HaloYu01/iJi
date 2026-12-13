@@ -5,7 +5,7 @@
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.4.20-7F52FF?logo=kotlin&logoColor=white)
 ![Compose](https://img.shields.io/badge/Compose-BOM%202026.08-4285F4?logo=jetpackcompose&logoColor=white)
 ![Android](https://img.shields.io/badge/Android-11%2B%20(minSdk%2030)-3DDC84?logo=android&logoColor=white)
-![Version](https://img.shields.io/badge/version-1.0.5-2177E8)
+![Version](https://img.shields.io/badge/version-1.0.6-2177E8)
 
 i记想把「记一笔」的成本压到最低：可以手记，可以从支付通知里自动抓，也可以对着小票截图批量识别。账单默认只留在本机，备份可选加密；AI 能力自带 Key、可随时关掉，关掉后全程本机规则 + 本地 OCR。
 
@@ -31,6 +31,7 @@ i记想把「记一笔」的成本压到最低：可以手记，可以从支付�
 - AI 记账：内置智谱 GLM、OpenAI、DeepSeek、通义千问、Kimi 等提供商预设，自填 API Key；支持文本解析、截图识别、分类推荐，失败自动回落本地
 - 截图批量导入、CSV 批量导入，导入批次可撤销 / 重放
 - 支付通知自动记账（通知使用权 + 无障碍服务解析账单节点）
+- 提醒、预算巡检与周期记账由闹钟准点触发，关掉 App 也能按时提醒
 - Shizuku / 无障碍识屏，支持悬浮窗取词
 - 小米超级岛实况通知（HyperOS 生效，其余系统回落普通通知）
 
@@ -45,16 +46,21 @@ i记想把「记一笔」的成本压到最低：可以手记，可以从支付�
 
 - Miuix 主题、动效与手感设置、应用锁（生物识别）
 
+**内容与诊断**
+
+- 应用内公告、云端赞赏名单与「排期与开发进度」页由远程配置下发，不发版即可更新
+- 关于应用内置诊断日志：可手动录制问题过程，崩溃时自动记录，支持复制与分享
+
 ## 技术栈
 
 | 层 | 选型 |
 |---|---|
 | 语言 / 构建 | Kotlin 2.4.20（由 AGP 内置）、AGP 9.3.0、Gradle 9.6.0、JDK 24 |
 | UI | Compose BOM 2026.08.00、Material3、Miuix 0.9.4（ui / icons / blur / squircle） |
-| 持久化 | Room 2.8.5（数据库 v24，7 张表，KSP）、DataStore 1.1.4 |
+| 持久化 | Room 2.8.5（数据库 v30，7 张表，KSP）、DataStore 1.1.4 |
 | 导航 | navigation-compose 2.8.5 |
 | 图片 / OCR | Coil 3.3.0、ML Kit 中文 OCR 16.0.1（本地兜底，离线可用） |
-| 系统能力 | WorkManager 2.10.0、Shizuku 13.1.5、无障碍服务、hiddenapibypass 4.3 |
+| 系统能力 | WorkManager 2.10.0、AlarmManager 精确闹钟（无权限时回落窗口闹钟）、Shizuku 13.1.5、无障碍服务、hiddenapibypass 4.3 |
 | SDK | minSdk 30（Android 11）/ targetSdk 36 / compileSdk 37 |
 
 架构为单 `ComponentActivity` + Compose：`MainViewModel` 承载跨页的账单与汇总状态，各页面另有自己的 ViewModel，Repository 层封装 Room / DataStore / SharedPreferences，跨页临时状态走 `savedStateHandle`。
@@ -65,12 +71,14 @@ i记想把「记一笔」的成本压到最低：可以手记，可以从支付�
 app/src/main/java/com/iji/app/
 ├── IjiApplication.kt      # 初始化：字体缩放 → 分类库 → Room → WarmUp
 ├── MainActivity.kt        # Compose 宿主
-├── MainViewModel.kt       # 账单 / 汇总 / 增删 / 分类迁移 / 周期账单执行
+├── MainViewModel.kt       # 账单 / 汇总 / 增删 / 分类迁移 / 周期账单调度
 ├── data/                  # model、db（Entity/Dao/Migrations）、repository
 ├── ai/                    # AI 记账、提示词、本地规则引擎、截图解析、本地 OCR
 ├── accessibility/         # 支付通知解析、无障碍截屏、识屏流程
 ├── backup/                # 加密备份、CSV/JSON、WebDAV、自动备份
-├── budget/ reminder/ update/ lock/ shizuku/
+├── alarm/ recurring/      # 准点闹钟、周期账单执行
+├── budget/ reminder/ diag/ remote/   # 预算、提醒、诊断日志、远程配置
+├── update/ lock/ shizuku/            # 检查更新、应用锁、Shizuku 截屏
 └── ui/                    # AppRoot 路由、components、effects、各功能页
 ```
 
@@ -94,7 +102,7 @@ adb shell am start -n com.haloyu.iji.debug/com.iji.app.MainActivity
 
 ## 测试
 
-纯 JVM 单测共 250+ 例、28 个测试类，不依赖 Android 运行时。本机 Gradle test worker 起不来，改用脚本直跑 JUnitCore：
+纯 JVM 单测共 482 例、50 个测试类，不依赖 Android 运行时。其中 11 例为存量失败（`FormattersTest` 货币符号 10 例 + `AutoAssetMatcherTest` 1 例），属货币符号与资产匹配的既有问题，不影响构建。本机 Gradle test worker 起不来，改用脚本直跑 JUnitCore：
 
 ```powershell
 .\gradlew :app:compileDebugUnitTestKotlin
@@ -105,7 +113,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\run_unit_tests.ps1
 
 ## 权限与隐私
 
-账单、账户、预算等数据全部存放在本机 Room 数据库，没有自建服务器，也没有账号体系。
+账单、账户、预算等数据全部存放在本机 Room 数据库，没有自建服务器，也没有账号体系。应用会从公开的 Gitee 仓库拉取一份远程配置（赞赏码 / 赞赏名单 / 公告 / 开发进度），只读下发、不上传任何用户数据。
 
 | 权限 | 用途 |
 |---|---|
@@ -113,8 +121,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\run_unit_tests.ps1
 | 无障碍服务 | 支付页面节点解析、识屏取词 |
 | 悬浮窗 | 识屏悬浮窗 |
 | 生物识别 | 应用锁 |
+| 闹钟与提醒 | 提醒、预算巡检与周期账单准点触发（未授权时回落窗口闹钟） |
 | Shizuku | 以 shell 身份截屏（可替代无障碍方案） |
-| 网络 | AI 记账、WebDAV 备份、检查更新 |
+| 网络 | AI 记账、WebDAV 备份、检查更新、远程配置拉取 |
 
 两点需要特别注意：
 
@@ -124,8 +133,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\run_unit_tests.ps1
 ## 已知限制
 
 - 自动记账依赖支付应用的通知结构与页面节点，对方改版后可能失效，可在应用内复制诊断日志排查
+- 诊断日志只记录事件与崩溃堆栈，不记录金额、商户名与账户名
 - 超级岛依赖 HyperOS 的实况通知能力，其他系统回落为普通通知
-- 部分机型需关闭电池优化、允许自启动，后台记账才稳定
+- 「闹钟与提醒」未授权时改用窗口闹钟，触发时间可能被系统推迟；部分机型还需关闭电池优化、允许自启动
 
 ## 开发者文档
 

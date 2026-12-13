@@ -54,6 +54,15 @@ enum class BorrowOrderAction {
 }
 
 /**
+ * 借入 / 借出订单：借入 / 借出分类下的账单。
+ *
+ * 借贷状态与报销 / 垫付共用 `reimburseState` 字段，但两者入口已经分家 ——
+ * 报销核销页与首页「报销」角标只统计报销类，借贷归借贷页，否则角标数对不上页面内容。
+ */
+val Transaction.isBorrowOrder: Boolean
+    get() = borrowDirectionOfCategory(categoryId) != null
+
+/**
  * 借贷语境下的可见状态。
  *
  * [ReimburseState.NONE] 归到 [BorrowOrderStatus.PENDING]：借贷是「记一笔时选了借入 / 借出分类」

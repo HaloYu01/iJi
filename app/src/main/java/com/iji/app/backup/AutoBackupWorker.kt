@@ -8,6 +8,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.iji.app.data.repository.SettingsRepository
+import com.iji.app.diag.AppDiag
 import java.util.Calendar
 import java.util.concurrent.TimeUnit
 
@@ -23,8 +24,10 @@ class AutoBackupWorker(
 ) : CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result = try {
-        val ok = BackupManager.writeAutoBackup(applicationContext)
+        AppDiag.log("自动备份触发")
+        val ok = BackupManager.writeBackup(applicationContext).isSuccess
         if (!ok) {
+            AppDiag.log("自动备份本地写入失败，任务将重试")
             Result.retry()
         } else {
             // 配了网盘就一并上传：「自动备份」对用户是一件事，不该只在本地留一份。
@@ -36,6 +39,7 @@ class AutoBackupWorker(
             Result.success()
         }
     } catch (e: Exception) {
+        AppDiag.log("自动备份异常：${e.javaClass.simpleName}")
         Log.w(TAG, "自动备份异常", e)
         Result.retry()
     }

@@ -71,4 +71,23 @@ object PaymentAccessibilityStatus {
         }
         return runCatching { context.startActivity(intent); true }.getOrDefault(false)
     }
+
+    /** 系统快捷键被其它服务占用时，双音量组合不会进入本应用 */
+    fun isVolumeShortcutBound(context: Context): Boolean {
+        val expected = ComponentName(context, VolumeKeyCaptureService::class.java).flattenToString()
+        return SHORTCUT_TARGET_KEYS.any { key ->
+            val targets = runCatching {
+                Settings.Secure.getString(context.contentResolver, key)
+            }.getOrNull().orEmpty()
+            TextUtils.SimpleStringSplitter(':').apply { setString(targets) }
+                .any { it.equals(expected, ignoreCase = true) }
+        }
+    }
+
+    fun openShortcutSettings(context: Context): Boolean = openSettings(context)
+
+    private val SHORTCUT_TARGET_KEYS = listOf(
+        "accessibility_shortcut_target_service",
+        "accessibility_shortcut_targets",
+    )
 }

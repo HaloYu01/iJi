@@ -1,5 +1,6 @@
 package com.iji.app.accessibility
 
+import android.content.ComponentName
 import android.content.Context
 import com.iji.app.data.repository.SettingsRepository
 import com.iji.app.shizuku.ShizukuBridge
@@ -10,8 +11,8 @@ import kotlinx.coroutines.delay
  * 借 Shizuku 的 shell 身份，把「开启 / 关闭无障碍服务」这件原本只能跳系统设置手动完成的
  * 事变成应用内一键操作，且**可撤销**。
  *
- * 音量键触发已合入 SelectToSpeakService（服务内检测双音量键组合），不再写
- * 「无障碍快捷键」那组 secure 键——两道开关并存只会让「绑了却不响应」无从排查。
+ * 也可绑定「音量键识屏」一次性入口服务；绑定前备份原快捷键，关闭时恢复，
+ * 避免与 TalkBack 等系统快捷键互相覆盖后无法还原。
  *
  * 设计约束（用户 2026-11-10 确认 F）：
  * - 只由用户主动点击触发，界面必须写明会修改系统设置；
@@ -28,11 +29,59 @@ object AccessibilityShortcutHelper {
 
     private const val KEY_ENABLED_SERVICES = "enabled_accessibility_services"
     private const val KEY_ACCESSIBILITY_ENABLED = "accessibility_enabled"
+    private const val KEY_TARGET = "accessibility_shortcut_target_service"
+    // HyperOS 部分版本读取复数键，两个键必须同时写入
+    private const val KEY_TARGETS = "accessibility_shortcut_targets"
+    private const val KEY_SHORTCUT_ENABLED = "accessibility_shortcut_enabled"
+    private const val KEY_DIALOG_SHOWN = "accessibility_shortcut_dialog_shown"
+    private const val KEY_ON_LOCK_SCREEN = "accessibility_shortcut_on_lock_screen"
 
+    const val KEY_SHORTCUT_BACKUP = "auto_shortcut_secure_backup"
     const val KEY_A11Y_BACKUP = "auto_a11y_services_backup"
+    private const val NULL_MARK = "\u0000"
+
+    val SHORTCUT_KEYS = listOf(
+        KEY_TARGET,
+        KEY_TARGETS,
+        KEY_SHORTCUT_ENABLED,
+        KEY_DIALOG_SHOWN,
+        KEY_ON_LOCK_SCREEN,
+    )
+
+    fun shortcutComponent(context: Context): String = ComponentName(
+        context,
+        VolumeKeyCaptureService::class.java,
+    ).flattenToString()
 
     fun isShizukuReady(context: Context): Boolean =
         ShizukuBridge.state(context) == ShizukuState.READY
+
+    fun buildBindCommands(component: String): List<String> = listOf(
+        put(KEY_TARGET, component),
+        put(KEY_TARGETS, component),
+        put(KEY_SHORTCUT_ENABLED, "1"),
+        put(KEY_DIALOG_SHOWN, "1"),
+        put(KEY_ON_LOCK_SCREEN, "1"),
+    )
+
+    fun buildRestoreCommands(values: Map<String, String?>): List<String> =
+        SHORTCUT_KEYS.mapNotNull { key ->
+            if (!values.containsKey(key)) return@mapNotNull null
+            val value = values[key]
+            if (value == null) "settings delete secure $key" else put(key, value)
+        }
+
+    fun encodeBackup(values: Map<String, String?>): String =
+        SHORTCUT_KEYS.joinToString("\n") { "${it}=${values[it] ?: NULL_MARK}" }
+
+    fun decodeBackup(raw: String): Map<String, String?> = raw
+        .split('\n')
+        .mapNotNull { line ->
+            val i = line.indexOf('=')
+            if (i <= 0) null else line.substring(0, i) to
+                line.substring(i + 1).takeIf { it != NULL_MARK }
+        }
+        .toMap()
 
     /** 在系统已启用的无障碍服务列表尾部追加本服务，不改动其它服务 */
     fun appendService(current: String?, component: String): String {
@@ -59,6 +108,31 @@ object AccessibilityShortcutHelper {
 
     private suspend fun runAll(context: Context, commands: List<String>): Boolean =
         commands.all { ShizukuBridge.exec(context, it) != null }
+
+    /** 绑定前完整备份；验证以系统 Secure 实际指向一次性入口服务为准 */
+    suspend fun bindShortcut(context: Context): Boolean {
+        if (!isShizukuReady(context)) return false
+        val before = SHORTCUT_KEYS.associateWith { readSecure(context, it) }
+        SettingsRepository.setString(context, KEY_SHORTCUT_BACKUP, encodeBackup(before))
+        if (!runAll(context, buildBindCommands(shortcutComponent(context)))) return false
+        delay(500)
+        return PaymentAccessibilityStatus.isVolumeShortcutBound(context)
+    }
+
+    /** 关闭开关时恢复原快捷键；无历史备份时只撤销本应用写入的目标 */
+    suspend fun unbindShortcut(context: Context): Boolean {
+        if (!isShizukuReady(context)) return false
+        val raw = SettingsRepository.getString(context, KEY_SHORTCUT_BACKUP, "")
+        val values = if (raw.isBlank()) {
+            mapOf(KEY_TARGET to null, KEY_TARGETS to null, KEY_SHORTCUT_ENABLED to "0")
+        } else {
+            decodeBackup(raw)
+        }
+        val ok = runAll(context, buildRestoreCommands(values))
+        if (ok) SettingsRepository.setString(context, KEY_SHORTCUT_BACKUP, "")
+        delay(300)
+        return ok
+    }
 
     /**
      * 一键开启支付通知无障碍服务；失败或没 Shizuku 时由调用方回落系统设置。

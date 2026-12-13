@@ -114,7 +114,7 @@ fun AutoRecordPanel(
                 Text(
                     text = platformCount.toString(),
                     style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Medium,
                     color = if (running) MiuixPrimary else TextSecondary,
                 )
                 Spacer(Modifier.width(6.dp))
@@ -282,7 +282,7 @@ internal fun AutoRecordEntryRow(
             Text(
                 text = (if (entry.income) "+" else "-") + AutoRecordStore.money(entry.amountCents),
                 style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Medium,
                 color = if (entry.income) MiuixPrimary else MaterialTheme.colorScheme.onSurface,
             )
             Spacer(Modifier.width(6.dp))
@@ -418,7 +418,7 @@ fun AutoAssetMappingCard(
                     Text(
                         text = "账户待指定",
                         style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Medium,
                     )
                     Text(
                         text = if (accounts.isEmpty()) {

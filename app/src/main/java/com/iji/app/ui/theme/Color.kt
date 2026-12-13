@@ -6,18 +6,23 @@ import androidx.compose.ui.graphics.Color
 val MiuixPrimary = Color(0xFF2177E8)
 val MiuixPrimaryDark = Color(0xFF4A90E2)
 
+// 首页概览卡专用蓝：整块大卡底色，比 MiuixPrimary 降饱和（H≈214° 不变，S 81%→55%，亮度持平），
+// 白字对比度不变、观感不刺眼；按钮 / 开关等小面积控件主色仍走 MiuixPrimary
+val SummaryCardBlueSoft = Color(0xFF417CC8)
+
+// 悬浮玻璃按钮的淡红染色：页面级危险操作（如隐私政策「撤回同意」）、白色文字仍可读
+val FloatingBarLightRed = Color(0xFFF28B82)
+
 // Apple 风格功能色：绿/红/橙是全局强调语义（收入/支出/警告）保持饱和度；
 // 紫/靛只做「我的」页分组图标点缀，降饱和避免小图标群争抢视觉
 val AppleGreen = Color(0xFF34C759)
 val AppleRed = Color(0xFFFF3B30)
+// 支出金额专用红：比 AppleRed 降饱和降亮度（H≈5°，S 100%→68%），大面积金额列表不刺眼；
+// 危险操作（删除 / 报错）仍走 AppleRed，保持警示强度
+val ExpenseRedSoft = Color(0xFFE25B51)
 val AppleOrange = Color(0xFFFF9500)
 val ApplePurple = Color(0xFFA76AC6)
 val AppleIndigo = Color(0xFF6867C5)
-
-// Apple 风格背景色
-val AppleBackground = Color(0xFFFFFFFF)
-val AppleSecondaryBackground = Color(0xFFF2F2F7)
-val AppleTertiaryBackground = Color(0xFFF7F7FA)
 
 // Apple 风格文字色
 val AppleLabel = Color(0xFF1D1D1F)
@@ -42,7 +47,8 @@ val IjiRed = MiuixPrimary
 val IjiRedDark = MiuixPrimaryDark
 // 消费金额统一红色 / 收入统一绿色（全局约定）：金额展示处一律用这两个语义色，
 // 不要直接写 MiuixPrimary / onSurface，避免再出现「支出是蓝色」的不一致
-val ExpenseAmount = AppleRed
+// 支出走降饱和的 ExpenseRedSoft（用户反馈纯 AppleRed 太艳），收入维持 AppleGreen
+val ExpenseAmount = ExpenseRedSoft
 val IncomeGreen = AppleGreen
 // 优惠徽标的金黄：比 AppleOrange 更黄一档，底纹透明度与 IncomeGreen 徽标对齐（视觉同权重）
 val DiscountGold = Color(0xFFE6A700)

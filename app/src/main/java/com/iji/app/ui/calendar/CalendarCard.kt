@@ -160,7 +160,7 @@ internal fun CalendarCard(
                     "${shownMonth.year}年${shownMonth.monthValue}月",
                     modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Medium,
                     textAlign = TextAlign.Center,
                 )
                 NavArrow(isBack = false) { onMonthChange(shownMonth.plusMonths(1)) }
@@ -382,7 +382,9 @@ private fun DayCell(
                 textAlign = TextAlign.Center,
                 fontSize = 14.sp,
                 lineHeight = 16.sp,
-                fontWeight = if (isSelected || isToday) FontWeight.SemiBold else FontWeight.Normal,
+                // 日号整体加粗一档（Normal→Medium）：纯 Regular 在玻璃底上偏轻；
+                // 今天 / 选中再高半档保持强调
+                fontWeight = if (isSelected || isToday) FontWeight.SemiBold else FontWeight.Medium,
                 color = dayColor,
             )
             val amountColor = if (isSelected) Color.White.copy(alpha = 0.92f) else null
@@ -398,8 +400,8 @@ private fun DayCell(
                     LunarLabels.subLabel(date),
                     modifier = Modifier.fillMaxWidth(),
                     textAlign = TextAlign.Center,
-                    fontSize = 9.sp,
-                    lineHeight = 10.sp,
+                    fontSize = 11.sp,
+                    lineHeight = 12.sp,
                     maxLines = 1,
                     softWrap = false,
                     overflow = TextOverflow.Clip,
@@ -413,7 +415,7 @@ private fun DayCell(
 
 /**
  * 格子里的金额行：+/- 前缀与红绿颜色双编码收支，色盲也能读。
- * SemiBold 10sp：与 14sp 日期行对比要够，但两行金额加日号不能超过 46dp 格高。
+ * Medium 11sp：与 14sp 日期行对比要够，但两行金额加日号不能超过 46dp 格高。
  */
 @Composable
 private fun CellAmount(prefix: String, cents: Long, color: Color) {
@@ -421,12 +423,12 @@ private fun CellAmount(prefix: String, cents: Long, color: Color) {
         "$prefix${formatShortMoney(cents)}",
         modifier = Modifier.fillMaxWidth(),
         textAlign = TextAlign.Center,
-        fontSize = 10.sp,
-        lineHeight = 11.sp,
+        fontSize = 11.sp,
+        lineHeight = 12.sp,
         maxLines = 1,
         softWrap = false,
         overflow = TextOverflow.Clip,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = FontWeight.Medium,
         color = color,
     )
 }
@@ -468,7 +470,7 @@ internal fun SummaryPill(
         Text(
             value,
             style = MaterialTheme.typography.bodySmall,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Medium,
             color = color,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

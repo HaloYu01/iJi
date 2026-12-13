@@ -31,6 +31,14 @@ interface TransactionDao {
     @Query("SELECT COUNT(*) FROM transactions")
     suspend fun count(): Int
 
+    /** 全部账单笔数（跨账本，Flow 自动响应增删改）：设置页身份卡的「交易笔数」用 */
+    @Query("SELECT COUNT(*) FROM transactions")
+    fun observeCount(): Flow<Int>
+
+    /** 有账单的自然日天数（跨账本，按 epochDay 去重）：设置页身份卡的「记账天数」用 */
+    @Query("SELECT COUNT(DISTINCT dateMillis) FROM transactions")
+    fun observeDistinctDays(): Flow<Int>
+
     /** 全库标签原始字符串（逗号分隔，统计各标签使用笔数用；只取一列，避免整行搬运） */
     @Query("SELECT tags FROM transactions")
     suspend fun allTags(): List<String>

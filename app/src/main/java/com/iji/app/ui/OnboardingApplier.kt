@@ -3,8 +3,11 @@ package com.iji.app.ui
 import android.content.Context
 import com.iji.app.ai.AiConfig
 import com.iji.app.data.db.DbProvider
+import com.iji.app.data.importer.parseAmountCents
+import com.iji.app.data.model.Budget
 import com.iji.app.data.model.Currency
 import com.iji.app.data.model.CurrencyDisplay
+import com.iji.app.data.repository.BudgetRepository
 import com.iji.app.data.repository.LedgerRepository
 import com.iji.app.data.repository.LedgerSelection
 import com.iji.app.data.repository.SettingsRepository
@@ -13,6 +16,13 @@ import com.iji.app.ui.mine.ProfileState
 import com.iji.app.ui.theme.ThemeState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+
+/** 分 → 预算输入框文本（整数金额不带 .0，0 分 = 未设置显示空串） */
+internal fun centsToBudgetText(cents: Long): String {
+    if (cents <= 0L) return ""
+    val v = cents / 100.0
+    return if (v % 1.0 == 0.0) v.toLong().toString() else v.toString()
+}
 
 /**
  * 开局引导的一次性草稿。
@@ -31,6 +41,8 @@ data class OnboardingDraft(
     val monthStartDay: Int = 1,
     val weekStartDay: Int = 1,
     val is24Hour: Boolean = true,
+    /** 每月预算的输入文本（元，可带小数）；空串 = 不设置。落盘时才解析成分 */
+    val monthBudgetText: String = "",
     val aiProviderId: String = "zhipu",
     val aiKey: String = "",
     val aiUrl: String = "",
@@ -42,6 +54,7 @@ data class OnboardingDraft(
     val aiAccount: Boolean = true,
     val reminderOn: Boolean = false,
     val reminderHour: Int = ReminderScheduler.DEFAULT_HOUR,
+    val reminderMinute: Int = ReminderScheduler.DEFAULT_MINUTE,
 ) {
     companion object {
         /** 重配模式下每一步的初值 = 当前落盘配置，完成即「覆盖现有」。 */
@@ -58,7 +71,8 @@ data class OnboardingDraft(
             aiProviderId = AiConfig.getProvider(context),
             aiKey = AiConfig.getApiKey(context),
             aiUrl = AiConfig.getApiUrl(context),
-            aiModel = AiConfig.getModel(context),
+            // 空串会命中「自定义」分支露出输入框；回落默认模型让首进就选中内置最新模型
+            aiModel = AiConfig.resolvedModel(context),
             aiEnabled = AiConfig.isEnabled(context),
             // 读存储原值而非 parseMode() 的解析结果：没配 Key 时后者会回落 local，
             // 否则重配只要不动这个开关，就会把用户原先选的「AI 文本识别」悄悄改回本地
@@ -72,6 +86,7 @@ data class OnboardingDraft(
             aiAccount = AiConfig.isAccountEnabled(context),
             reminderOn = ReminderScheduler.isEnabled(context),
             reminderHour = ReminderScheduler.currentHour(context),
+            reminderMinute = ReminderScheduler.currentMinute(context),
         )
     }
 }
@@ -117,6 +132,28 @@ object OnboardingApplier {
         }
         CurrencyDisplay.set(draft.currencyCode)
 
+        // 月预算：填了金额才写「全分类自然月」总预算；留空不动现有预算（清空去预算页操作）
+        val budgetCents = parseAmountCents(draft.monthBudgetText)
+        if (budgetCents > 0L) {
+            withContext(Dispatchers.IO) {
+                try {
+                    val repo = BudgetRepository(
+                        dao = DbProvider.database.budgetDao(),
+                        alertDao = DbProvider.database.budgetAlertDao(),
+                        // 预算周期起点跟随本次引导设置的月开始日
+                        monthStartDay = { SettingsRepository.getInt(context, "month_start_day", 1) },
+                    )
+                    val existing = repo.findTotalMonthlyBudget()
+                    val next = existing?.copy(amountCents = budgetCents)
+                        ?: Budget(ledgerId = LedgerSelection.current.value, amountCents = budgetCents)
+                    repo.save(next)
+                } catch (t: Throwable) {
+                    // 预算表异常同样不拦引导完成：预算可在「我的」页再设
+                    android.util.Log.w("OnboardingApplier", "写入月预算失败", t)
+                }
+            }
+        }
+
         // AI 配置：AiConfig 无状态，getter 直读缓存，写完即全局生效
         AiConfig.setProvider(context, draft.aiProviderId)
         AiConfig.setApiKey(context, draft.aiKey.trim())
@@ -129,6 +166,11 @@ object OnboardingApplier {
         AiConfig.setAccountEnabled(context, draft.aiAccount)
 
         // 提醒：setEnabled 同时写开关 / 时刻并 REPLACE 或取消周期任务
-        ReminderScheduler.setEnabled(context, draft.reminderOn, draft.reminderHour.coerceIn(0, 23))
+        ReminderScheduler.setEnabled(
+            context,
+            draft.reminderOn,
+            draft.reminderHour.coerceIn(0, 23),
+            draft.reminderMinute.coerceIn(0, 59),
+        )
     }
 }

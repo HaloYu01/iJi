@@ -59,7 +59,6 @@ internal const val KEY_OVERLAY = "overlay"
 internal const val KEY_BATTERY = "battery"
 internal const val KEY_BACKGROUND = "background"
 internal const val KEY_AUTOSTART = "autostart"
-internal const val KEY_MIUI_POWER = "miui_power"
 internal const val KEY_SHIZUKU = "shizuku"
 internal const val KEY_ACCESSIBILITY = "accessibility"
 
@@ -77,7 +76,6 @@ internal fun detectPermissions(context: Context): List<CheckItem> = listOf(
     batteryItem(context),
     backgroundItem(context),
     autoStartItem(context),
-    miuiPowerPolicyItem(context),
     shizukuItem(context),
     accessibilityItem(context),
 )
@@ -232,71 +230,6 @@ private fun detectAutoStart(context: Context): Boolean? {
 }
 
 /**
- * HyperOS per-app 省电策略（无限制 / 智能限制 / 后台超时切断）。
- * PowerKeeper 没有公开的档位读取接口，只能「直达设置页 + 用户人工确认」；
- * 系统侧 [isBackgroundRestrictedNow] 是唯一能读到的旁证：用户确认过但它为 true，
- * 说明档位多半被系统改了回去。
- */
-private fun miuiPowerPolicyItem(context: Context): CheckItem {
-    if (!SuperIslandNotifier.isMiui()) {
-        return CheckItem(
-            key = KEY_MIUI_POWER,
-            title = "省电策略（HyperOS）",
-            detail = "非 HyperOS/MIUI 设备，没有厂商省电策略",
-            status = CheckStatus.SKIP,
-        )
-    }
-    val confirmed = runCatching { AutoBookkeepingPrefs.miuiPowerConfirmed(context) }.getOrDefault(false)
-    val restricted = isBackgroundRestrictedNow(context)
-    val settled = confirmed && !restricted
-    return CheckItem(
-        key = KEY_MIUI_POWER,
-        title = "省电策略（HyperOS）",
-        detail = when {
-            settled -> "已确认为「无限制」，HyperOS 不会限制本应用后台"
-            confirmed && restricted -> "系统检测到后台运行受限，省电策略可能被改回，请重新设为「无限制」"
-            else -> "省电策略档位无法程序读取：进入后设为「无限制」，返回后点「已完成」确认"
-        },
-        status = if (settled) CheckStatus.OK else CheckStatus.WARN,
-        actionLabel = if (settled) null else "去设置",
-        okLabel = if (settled) "已确认" else null,
-    )
-}
-
-/**
- * HyperOS 省电策略页的三级直达 Intent（对齐 momi 的回落链）。每个入口随版本增减，
- * 逐级试到能打开为止，全部失败由调用侧回落应用详情页。
- * extras 键随版本不同读 uid 或 package_uid，两个都带上（momi 实证用 "uid"），
- * 目标页不认识的键会忽略。
- */
-internal fun buildMiuiPowerIntents(context: Context): List<Intent> {
-    val appInfo = context.applicationInfo
-    val label = context.packageManager.getApplicationLabel(appInfo).toString()
-    fun Intent.putPowerExtras(): Intent = apply {
-        putExtra("package_name", context.packageName)
-        putExtra("package_label", label)
-        putExtra("uid", appInfo.uid)
-        putExtra("package_uid", appInfo.uid)
-    }
-    return listOf(
-        // PowerKeeper 的 per-app 省电策略页（应用信息 → 省电策略）
-        Intent("miui.intent.action.HIDDEN_APPS_CONFIG_ACTIVITY")
-            .setComponent(
-                ComponentName("com.miui.powerkeeper", "com.miui.powerkeeper.ui.HiddenAppsConfigActivity"),
-            )
-            .putPowerExtras(),
-        // 老版安全中心的电量详情页（部分版本没有 PowerKeeper 专属页）
-        Intent().setComponent(
-            ComponentName("com.miui.securitycenter", "com.miui.powercenter.legacypowerrank.PowerDetailActivity"),
-        ).putPowerExtras(),
-        // PowerKeeper 的省电策略配置 action 入口
-        Intent("miui.intent.action.POWER_HIDE_MODE_APP_CONFIG")
-            .setPackage("com.miui.powerkeeper")
-            .putPowerExtras(),
-    ).onEach { it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
-}
-
-/**
  * Shizuku 运行状态（五态来自 [ShizukuState]，严格递进：没装 → 没运行 → 没授权 → 可用）。
  * Shizuku 是可选增强（识屏、超级岛 bypass），未装算 SKIP 不算故障；
  * 但装了没开 / 没授权说明用户想用它而没走完流程，算 WARN 提示补完。
@@ -317,7 +250,7 @@ private fun shizukuItem(context: Context): CheckItem {
     }
     return CheckItem(
         key = KEY_SHIZUKU,
-        title = "Shizuku 运行状态",
+        title = "Shizuku 运行状态（可选）",
         detail = detail,
         status = status,
         actionLabel = action,
@@ -456,14 +389,6 @@ internal fun runPermissionAction(
                         ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                     )
                 }.isSuccess
-                if (!opened) openAppDetails(context)
-                true
-            }
-
-            KEY_MIUI_POWER -> {
-                val opened = buildMiuiPowerIntents(context).any { intent ->
-                    runCatching { context.startActivity(intent) }.isSuccess
-                }
                 if (!opened) openAppDetails(context)
                 true
             }

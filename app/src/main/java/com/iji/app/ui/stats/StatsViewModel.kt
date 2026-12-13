@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.iji.app.CategoryStat
 import com.iji.app.MainViewModel
+import com.iji.app.data.model.MonthStart
 import com.iji.app.data.model.Transaction
 import com.iji.app.data.model.netCents
 import com.iji.app.data.model.TransactionType
@@ -80,6 +81,10 @@ class StatsViewModel(private val app: MainViewModel) : ViewModel() {
     private val _weekStartDay = MutableStateFlow(WeekStart.MONDAY)
     fun setWeekStartDay(day: Int) { _weekStartDay.value = day }
 
+    /** 月起点（1=自然月）：StatsScreen 按落盘设置推入，变化即重算当期 */
+    private val _monthStartDay = MutableStateFlow(MonthStart.DEFAULT)
+    fun setMonthStartDay(day: Int) { _monthStartDay.value = day }
+
     /** 当前维度 + 日期导航下的当期统计（收支 / 分类 / 环比基数） */
     // combine 的类型化重载最多收 5 个流，这里 6 个：内层先归并日期锚点
     val periodStats: StateFlow<PeriodStats> =
@@ -94,8 +99,12 @@ class StatsViewModel(private val app: MainViewModel) : ViewModel() {
                 PeriodInputs(list, dimension, month, week, year)
             },
             _weekStartDay,
-        ) { inputs, weekStartDay ->
-            buildPeriod(inputs.list, inputs.dimension, inputs.month, inputs.week, inputs.year, weekStartDay)
+            _monthStartDay,
+        ) { inputs, weekStartDay, monthStartDay ->
+            buildPeriod(
+                inputs.list, inputs.dimension, inputs.month, inputs.week, inputs.year,
+                weekStartDay, monthStartDay,
+            )
         }
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), PeriodStats())
@@ -116,7 +125,8 @@ class StatsViewModel(private val app: MainViewModel) : ViewModel() {
                 PeriodInputs(list, dimension, month, week, year)
             },
             _weekStartDay,
-        ) { inputs, weekStartDay ->
+            _monthStartDay,
+        ) { inputs, weekStartDay, monthStartDay ->
             buildTrend(
                 list = inputs.list,
                 dimension = inputs.dimension,
@@ -124,6 +134,7 @@ class StatsViewModel(private val app: MainViewModel) : ViewModel() {
                 month = inputs.month,
                 year = inputs.year,
                 weekStartDay = weekStartDay,
+                monthStartDay = monthStartDay,
             )
         }
             .flowOn(Dispatchers.Default)
@@ -153,28 +164,34 @@ private data class PeriodInputs(
     val year: Year,
 )
 
-/** 当前维度对应的时间区间（[weekStartDay]：1=周一/6=周六/7=周日，与日历页同一来源） */
+/** 当前维度对应的时间区间（[weekStartDay]/[monthStartDay]：周/月起点设置，与日历页同源） */
 internal fun periodRange(
     dimension: StatsDimension,
     week: LocalDate,
     month: YearMonth,
     year: Year,
     weekStartDay: Int = WeekStart.MONDAY,
+    monthStartDay: Int = MonthStart.DEFAULT,
 ): DateRange = when (dimension) {
     StatsDimension.WEEK -> {
         val start = WeekStart.startOf(week, weekStartDay)
         DateRange(start, start.plusDays(6))
     }
-    StatsDimension.MONTH -> DateRange(month.atDay(1), month.atEndOfMonth())
+    StatsDimension.MONTH -> MonthStart.range(month, monthStartDay).let {
+        DateRange(it.start, it.endInclusive)
+    }
     StatsDimension.YEAR -> DateRange(year.atDay(1), year.atMonth(12).atEndOfMonth())
 }
 
 /** 上一期的同长度区间（周/月/年各退一格），用于环比 */
-internal fun previousRange(range: DateRange, dimension: StatsDimension): DateRange = when (dimension) {
+internal fun previousRange(
+    range: DateRange,
+    dimension: StatsDimension,
+    monthStartDay: Int = MonthStart.DEFAULT,
+): DateRange = when (dimension) {
     StatsDimension.WEEK -> DateRange(range.start.minusWeeks(1), range.end.minusWeeks(1))
-    StatsDimension.MONTH -> {
-        val prev = YearMonth.from(range.start).minusMonths(1)
-        DateRange(prev.atDay(1), prev.atEndOfMonth())
+    StatsDimension.MONTH -> MonthStart.range(YearMonth.from(range.start).minusMonths(1), monthStartDay).let {
+        DateRange(it.start, it.endInclusive)
     }
     StatsDimension.YEAR -> DateRange(range.start.minusYears(1), range.end.minusYears(1))
 }
@@ -186,9 +203,10 @@ private fun buildPeriod(
     week: LocalDate,
     year: Year,
     weekStartDay: Int,
+    monthStartDay: Int,
 ): PeriodStats {
-    val range = periodRange(dimension, week, month, year, weekStartDay)
-    val previous = previousRange(range, dimension)
+    val range = periodRange(dimension, week, month, year, weekStartDay, monthStartDay)
+    val previous = previousRange(range, dimension, monthStartDay)
 
     // 单遍扫描：当期与上一期互斥判断，避免对同一份流水反复 filter/sum
     var expenseCents = 0L
@@ -282,11 +300,14 @@ private fun buildTrend(
     month: YearMonth,
     year: Year,
     weekStartDay: Int,
+    monthStartDay: Int,
 ): List<TrendBucket> {
-    val range = periodRange(dimension, week, month, year, weekStartDay)
+    val range = periodRange(dimension, week, month, year, weekStartDay, monthStartDay)
+    // 月桶数 = 口径月天数（跨自然月时 ≠ lengthOfMonth）；桶索引统一按「距起点第几天」
     val count = when (dimension) {
         StatsDimension.WEEK -> 7
-        StatsDimension.MONTH -> range.start.lengthOfMonth()
+        StatsDimension.MONTH ->
+            (range.end.toEpochDay() - range.start.toEpochDay() + 1).toInt()
         StatsDimension.YEAR -> 12
     }
     val expense = LongArray(count)
@@ -295,7 +316,7 @@ private fun buildTrend(
         if (tx.excludeFromStats || tx.date !in range) return@forEach
         val index = when (dimension) {
             StatsDimension.WEEK -> (tx.date.toEpochDay() - range.start.toEpochDay()).toInt()
-            StatsDimension.MONTH -> tx.date.dayOfMonth - 1
+            StatsDimension.MONTH -> (tx.date.toEpochDay() - range.start.toEpochDay()).toInt()
             StatsDimension.YEAR -> tx.date.monthValue - 1
         }
         when (tx.type) {
@@ -310,8 +331,10 @@ private fun buildTrend(
                 val date = range.start.plusDays(i.toLong())
                 weekdayLabel(date.dayOfWeek) to "${date.monthValue}月${date.dayOfMonth}日 ${weekdayLabel(date.dayOfWeek)}"
             }
-            StatsDimension.MONTH ->
-                "${i + 1}日" to "${range.start.monthValue}月${i + 1}日"
+            StatsDimension.MONTH -> {
+                val date = range.start.plusDays(i.toLong())
+                "${date.dayOfMonth}日" to "${date.monthValue}月${date.dayOfMonth}日"
+            }
             StatsDimension.YEAR ->
                 "${i + 1}月" to "${year.value}年${i + 1}月"
         }

@@ -91,6 +91,23 @@ enum class ReimburseState {
     val isOpen: Boolean get() = this == PENDING || this == PENDING_CONFIRM
 }
 
+/** 报销 / 垫付状态的展示文案：记一笔面板、账单详情、核销页共用一份，避免文案口径漂移 */
+val ReimburseState.label: String
+    get() = when (this) {
+        ReimburseState.NONE -> "不涉及"
+        ReimburseState.PENDING -> "待处理"
+        ReimburseState.PENDING_CONFIRM -> "待确认"
+        ReimburseState.SETTLED -> "已结清"
+    }
+
+/**
+ * 旧数据回填：布尔标记打开但状态为 NONE 的「幽灵报销」（旧详情页开关只写布尔），
+ * 统一按 [PENDING] 回填，否则核销页看不见这笔钱。状态已有值的行（借入 / 借出）
+ * 不在此列。`MIGRATION_29_30` 用 SQL 落同一条规则，这里供单测锁定口径。
+ */
+fun legacyReimburseBackfill(reimburse: Boolean, state: ReimburseState): ReimburseState? =
+    if (reimburse && state == ReimburseState.NONE) ReimburseState.PENDING else null
+
 data class Transaction(
     val id: Long,
     val type: TransactionType,
@@ -116,7 +133,7 @@ data class Transaction(
     val excludeFromStats: Boolean = false,
     /** 不计入预算（仅影响预算进度，仍计入收支统计） */
     val excludeFromBudget: Boolean = false,
-    /** 报销标记：归入报销列便于后续核对 */
+    /** 报销标记：由 [reimburseState] 推导（≠ NONE 即 true），写库方不得单独设置；账单行徽章用它 */
     val reimburse: Boolean = false,
     /** 优惠金额（分）；实付 = amountCents，原价 = amountCents + discountCents */
     val discountCents: Long = 0L,
@@ -167,6 +184,14 @@ data class Transaction(
      * **不参与任何金额聚合**：只是导航入口，避免为查一笔账翻整个列表。
      */
     val relatedIds: List<Long> = emptyList(),
+    /**
+     * 转账手续费（分，正数）；仅 [TransactionType.TRANSFER] 有语义。
+     * 从**转出账户**额外扣除：转出减 amountCents + feeCents，转入加 amountCents；
+     * 不参与收支统计（转账本就不计入），只影响余额。
+     *
+     * 放在末尾是为了不打断既有位置参数调用方（mock 数据、历史构造）。
+     */
+    val feeCents: Long = 0L,
 )
 
 /**
@@ -238,6 +263,14 @@ object PresetTags {
 /** 周期记账频率 */
 enum class RecurrenceFreq { DAILY, WEEKLY, MONTHLY, YEARLY }
 
+/** 按频率把日期顺延一个周期（周期引擎与编辑页改频率联动共用同一口径） */
+fun RecurrenceFreq.advance(date: LocalDate): LocalDate = when (this) {
+    RecurrenceFreq.DAILY -> date.plusDays(1)
+    RecurrenceFreq.WEEKLY -> date.plusWeeks(1)
+    RecurrenceFreq.MONTHLY -> date.plusMonths(1)
+    RecurrenceFreq.YEARLY -> date.plusYears(1)
+}
+
 /** 周期记账规则：自动按频率生成交易 */
 data class RecurringRule(
     val id: Long = 0L,
@@ -246,6 +279,13 @@ data class RecurringRule(
     val amountCents: Long,
     val note: String = "",
     val account: String = "",
+    /** 转账的转入账户；仅 [TransactionType.TRANSFER] 有值，[account] 即转出账户 */
+    val toAccount: String = "",
+    val tags: List<String> = emptyList(),
+    /** 不计入收支统计；转账生成的账单天然不计入，无此开关 */
+    val excludeFromStats: Boolean = false,
+    /** 不计入预算（仍计入收支） */
+    val excludeFromBudget: Boolean = false,
     val freq: RecurrenceFreq,
     val nextRunDate: LocalDate, // 下次自动生成日期
     val enabled: Boolean = true,

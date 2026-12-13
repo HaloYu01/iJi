@@ -8,7 +8,9 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.iji.app.data.model.MonthStart
 import com.iji.app.data.model.WeekStart
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -85,6 +87,17 @@ object SettingsRepository {
     const val ONBOARDING_FRESH = 0
     const val ONBOARDING_PENDING = 1
     const val ONBOARDING_DONE = 2
+
+    /**
+     * 最后一次**完整走完**引导的安装包构建号（versionCode）：
+     * - 缺省 0 = 该记录体系之前（老版本升级 / 首装 / 卸载重装），要重新走一遍引导；
+     * - 走完引导时写入当前构建号。
+     * 触发阈值 [ONBOARDING_TRIGGER_VERSION_CODE]：1.0.5（构建 8）起引导全面重构，
+     * 升级到该版本的用户与全新安装都从欢迎页完整过一遍；之后的版本不再重复触发，
+     * 需要再触发时抬高此阈值即可。
+     */
+    const val KEY_ONBOARDING_RUN_VERSION = "onboarding_run_version"
+    const val ONBOARDING_TRIGGER_VERSION_CODE = 8
 
     private val ioScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
@@ -191,8 +204,28 @@ object SettingsRepository {
         ioScope.launch { context.dataStore.edit { it[floatPreferencesKey(key)] = value } }
     }
 
+    fun getStringSet(context: Context, key: String, def: Set<String> = emptySet()): Set<String> {
+        cache[key]?.let { return (it as? Set<*>)?.filterIsInstance<String>()?.toSet() ?: def }
+        if (warmed) return def
+        val v = runBlocking { context.dataStore.data.first()[stringSetPreferencesKey(key)] ?: def }
+        cache[key] = v
+        return v
+    }
+
+    fun setStringSet(context: Context, key: String, value: Set<String>) {
+        cache[key] = value
+        ioScope.launch { context.dataStore.edit { it[stringSetPreferencesKey(key)] = value } }
+    }
+
     // ── 周开始日：读侧统一走这里，非法/历史脏值回落周一；写侧在偏好页与开局引导 ──
     fun getWeekStartDay(context: Context): Int =
         getInt(context, "week_start_day", WeekStart.MONDAY)
             .let { if (WeekStart.isSupported(it)) it else WeekStart.MONDAY }
+
+    // ── 月开始日 / 小时制：同上，读侧统一出口，脏值回落默认 ──
+    fun getMonthStartDay(context: Context): Int =
+        getInt(context, "month_start_day", MonthStart.DEFAULT)
+            .let { if (MonthStart.isSupported(it)) it else MonthStart.DEFAULT }
+
+    fun getIs24Hour(context: Context): Boolean = getBoolean(context, "is_24_hour", true)
 }

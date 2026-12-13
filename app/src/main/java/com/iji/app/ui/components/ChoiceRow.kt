@@ -66,7 +66,7 @@ fun ChoiceRow(
                 title,
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (selected) MiuixPrimary else MaterialTheme.colorScheme.onSurface,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
             )
             Text(
                 subtitle,

@@ -6,8 +6,9 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -26,15 +27,18 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.heightIn
@@ -63,7 +67,10 @@ import com.iji.app.ui.components.IjiSwitchRow
 import com.iji.app.ui.components.RegisterOverlayBackLayer
 import com.iji.app.ui.components.WheelOptionDialog
 import com.iji.app.ui.components.ijiButtonFocusRing
+import com.iji.app.ui.components.ijiGlassSheetSurface
 import com.iji.app.ui.components.ijiPrimaryButtonColors
+import com.iji.app.ui.components.topbar.LiquidTopBarButton
+import com.iji.app.ui.effects.glass.LocalAppBackdrop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -81,12 +88,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -108,6 +120,7 @@ import com.iji.app.MainViewModel
 import com.iji.app.data.model.Category
 import com.iji.app.data.model.PaymentSplit
 import com.iji.app.data.model.TransactionType
+import com.iji.app.data.model.label
 import com.iji.app.data.repository.CategoryCatalog
 import com.iji.app.data.repository.SettingsRepository
 import com.iji.app.data.repository.TagStore
@@ -135,6 +148,7 @@ import top.yukonga.miuix.kmp.icon.extended.Add
 import top.yukonga.miuix.kmp.icon.extended.ChevronForward
 import top.yukonga.miuix.kmp.icon.extended.Close
 import top.yukonga.miuix.kmp.icon.extended.Download
+import top.yukonga.miuix.kmp.icon.extended.Edit
 import top.yukonga.miuix.kmp.icon.extended.ExpandMore
 import top.yukonga.miuix.kmp.icon.extended.Ok
 import top.yukonga.miuix.kmp.icon.extended.Send
@@ -195,6 +209,24 @@ private data class AddBillMemory(
 }
 
 /**
+ * 最近用过的备注（全局不按账本隔离：「打车 / 午饭」这类词与账本无关）。
+ * 落库时记一笔，编辑备注时作为一键填入的快捷 chip；最多留 6 条，新在前。
+ */
+private object RecentNoteStore {
+    private const val KEY = "addbill.recentNotes"
+    private const val MAX = 6
+
+    fun load(context: Context): List<String> =
+        SettingsRepository.getString(context, KEY).split('\n').filter { it.isNotBlank() }
+
+    fun remember(context: Context, note: String) {
+        if (note.isBlank()) return
+        val next = (listOf(note) + load(context).filter { it != note }).take(MAX)
+        SettingsRepository.setString(context, KEY, next.joinToString("\n"))
+    }
+}
+
+/**
  * 「记一笔」的未完成草稿：退出面板时自动落盘，下次打开同一个账本自动恢复。
  *
  * 设计约束（改之前先读）：
@@ -226,6 +258,7 @@ private object AddBillDraft {
         val dateTime: LocalDateTime,
         val splits: List<PaymentSplit>,
         val discountCents: Long,
+        val feeCents: Long,
         val merchant: String,
         val counterparty: String,
         val counterpartyContact: String,
@@ -237,6 +270,7 @@ private object AddBillDraft {
         val attachments: List<String>,
         // ── 面板展开 / 开关状态 ──
         val discountOn: Boolean,
+        val feeOn: Boolean,
         val tagPicked: Boolean,
         /** 展开中的一级分类 id；null = 全部收起 */
         val expandedParentId: String?,
@@ -258,6 +292,7 @@ private object AddBillDraft {
             JSONArray().apply { d.splits.forEach { put(JSONArray().put(it.account).put(it.amountCents)) } },
         )
         put("discount", d.discountCents)
+        put("fee", d.feeCents)
         put("merchant", d.merchant)
         put("counterparty", d.counterparty)
         put("contact", d.counterpartyContact)
@@ -268,6 +303,7 @@ private object AddBillDraft {
         put("exBudget", d.excludeFromBudget)
         put("attachments", JSONArray(d.attachments))
         put("discountOn", d.discountOn)
+        put("feeOn", d.feeOn)
         put("tagPicked", d.tagPicked)
         put("expanded", d.expandedParentId.orEmpty())
     }.toString()
@@ -298,6 +334,7 @@ private object AddBillDraft {
                 }
             }.orEmpty(),
             discountCents = o.optLong("discount"),
+            feeCents = o.optLong("fee"),
             merchant = o.optString("merchant"),
             counterparty = o.optString("counterparty"),
             counterpartyContact = o.optString("contact"),
@@ -309,6 +346,7 @@ private object AddBillDraft {
             attachments = o.optJSONArray("attachments")
                 ?.let { a -> List(a.length()) { a.optString(it) } }.orEmpty(),
             discountOn = o.optBoolean("discountOn"),
+            feeOn = o.optBoolean("feeOn"),
             tagPicked = o.optBoolean("tagPicked"),
             expandedParentId = o.optString("expanded").takeIf { it.isNotBlank() },
         )
@@ -393,6 +431,8 @@ fun AddTransactionSheet(
     // 上次落库的类型 / 分类 / 账户（按账本），避免每次从「支出 · 餐饮 · 现金」重选；
     // 落库后同步更新，账户选择器里的「最近使用」也能立刻生效
     var lastUsed by remember(currentLedger) { mutableStateOf(AddBillMemory.load(context, currentLedger)) }
+    // 最近用过的备注：编辑备注时一键填入；落库后刷新
+    var recentNotes by remember { mutableStateOf(RecentNoteStore.load(context)) }
     // 面板高度：短屏多给 7%，保证分类区至少能放下两行；宽屏封顶，避免抽屉在大屏上过高
     val panelHeight = with(LocalDensity.current) {
         val ratio = if (configuration.screenHeightDp < 700) 0.92f else 0.85f
@@ -515,6 +555,7 @@ fun AddTransactionSheet(
     // 草稿开关：落库后关闭，同时让在途的防抖写盘失效
     var draftEnabled by rememberSaveable(formSession) { mutableStateOf(true) }
     var showMoreSheet by remember(formSession) { mutableStateOf(false) }
+    var showReimburseDialog by remember(formSession) { mutableStateOf(false) }
     // 待应用的模板：表单非空时先确认覆盖
     var pendingTemplate by remember(formSession) { mutableStateOf<TransactionTemplate?>(null) }
     var tags by rememberSaveable(formSession) {
@@ -525,6 +566,10 @@ fun AddTransactionSheet(
 
     var discountOn by rememberSaveable(formSession) { mutableStateOf(existing != null && existing.discountCents > 0L) }
     var discountCents by rememberSaveable(formSession) { mutableStateOf(existing?.discountCents ?: 0L) }
+    // 转账手续费：仅 TRANSFER 有意义，从转出账户额外扣除
+    var feeCents by rememberSaveable(formSession) { mutableStateOf(existing?.feeCents ?: 0L) }
+    // 手续费行默认收起，点「手续费」chip 才展开（与优惠同一套交互）
+    var feeOn by rememberSaveable(formSession) { mutableStateOf(existing != null && existing.feeCents > 0L) }
     var attachments by rememberSaveable(formSession) { mutableStateOf(existing?.attachments ?: listOf<String>()) }
     var tagPicked by rememberSaveable(formSession) {
         mutableStateOf(existing?.tags?.isNotEmpty() == true || prefillTags?.isNotEmpty() == true)
@@ -552,7 +597,8 @@ fun AddTransactionSheet(
         mutableStateOf(existing?.counterpartyOrg ?: "")
     }
     // 报销 / 垫付：由单一状态推导，避免开关与状态两处语义打架。
-    // 旧数据（reimburse = true、状态为空）按「待处理」回填，无需迁移。
+    // 旧数据（reimburse = true、状态为空）在库层已按「待处理」迁移（MIGRATION_29_30），
+    // 这里再兜一层是为了防御没走到迁移路径的行（如配置恢复）。
     var reimburseState by rememberSaveable(formSession) {
         mutableStateOf(
             existing?.reimburseState?.takeIf { it != com.iji.app.data.model.ReimburseState.NONE }
@@ -563,27 +609,21 @@ fun AddTransactionSheet(
     /** 是否涉及报销 / 垫付：由状态推导，不再单独存一个开关 */
     val reimburse = reimburseState != com.iji.app.data.model.ReimburseState.NONE
     var reconciled by rememberSaveable(formSession) { mutableStateOf(existing?.reconciled ?: false) }
-    // 当前分类是否借贷类：决定面板上是否出现「对方资料」区（见下方 CounterpartySection）
-    val borrowDirection = com.iji.app.ui.assets.borrowDirectionOfCategory(selectedCategoryId)
     /**
      * 「更多」里已设置的项数：给入口 chip 计数 + 上色。
-     * 只数「更多」面板里有的项——优惠 / 附件 / 组合付款在功能排上各有 chip，
+     * 只数「更多」面板里有的项——报销 / 优惠 / 附件 / 组合付款在功能排上各有 chip，
      * 算进来会出现「更多亮着、点进去却没东西」。
+     *
+     * 注意：弹层内容的计算必须放在下方内容 lambda 里现算（读 state），见 CounterpartySection 前的注释。
      */
-    val moreCount = listOf(
-        merchant.isNotBlank(),
-        counterparty.isNotBlank() && borrowDirection == null,
-        reimburseState != com.iji.app.data.model.ReimburseState.NONE,
-        reconciled,
-        excludeFromStats,
-        excludeFromBudget,
-    ).count { it }
 
     var showDatePicker by remember(formSession) { mutableStateOf(false) }
     // 备注是**行内编辑**（不弹二次弹窗）：true = 日期/备注行里的备注位变成输入框
     var noteEditing by remember(formSession) { mutableStateOf(false) }
     // 优惠金额：走面板内的自定义键盘，不唤起系统输入法
     var discountEditing by remember(formSession) { mutableStateOf(false) }
+    // 转账手续费：同优惠，面板内自定义键盘录入
+    var feeEditing by remember(formSession) { mutableStateOf(false) }
     // 面板内轻量提示统一走 Toast：面板开着时全局 snackbar 会被抽屉盖住，
     // 面板内通知条又会挤压分类区 / 键盘内容；Toast 飘一下即走，不占布局。
     fun panelToast(message: String) {
@@ -720,8 +760,9 @@ fun AddTransactionSheet(
     fun commit(closeAfter: Boolean) {
         if (submitting) return
         val cents = liveCents()
-        // 转账没有优惠语义，残留值不写库
+        // 转账没有优惠语义，残留值不写库；手续费反之仅转账有语义
         val finalDiscount = if (type != TransactionType.TRANSFER) discountCents else 0L
+        val finalFee = if (type == TransactionType.TRANSFER) feeCents else 0L
         // 允许负数（红字冲销），只拦恰好为 0
         if (cents == 0L) {
             panelToast("请输入金额")
@@ -795,12 +836,16 @@ fun AddTransactionSheet(
                     counterpartyContact = counterpartyContact,
                     counterpartyOrg = counterpartyOrg,
                     minuteOfDay = minuteOfDay,
+                    feeCents = finalFee,
                 )
             )
         } else {
             val memory = AddBillMemory(type, selectedCategoryId, finalAccount)
             memory.save(context, ledger)
             lastUsed = memory
+            // 备注进「最近使用」：下次编辑备注时一键填入
+            RecentNoteStore.remember(context, note)
+            recentNotes = RecentNoteStore.load(context)
             viewModel.addTransaction(
                 type = type,
                 categoryId = selectedCategoryId,
@@ -826,6 +871,7 @@ fun AddTransactionSheet(
                 transferToAccount = toAccount,
                 splits = finalSplits,
                 minuteOfDay = minuteOfDay,
+                feeCents = finalFee,
                 onSaved = { id ->
                     onSubmitted?.invoke()
                     snackbar.show(
@@ -881,7 +927,7 @@ fun AddTransactionSheet(
 
     // 面板是否「有东西可存」：决定要不要写草稿（也用作「应用模板前先确认覆盖」的判据）
     val hasContent = expr.isNotBlank() || note.isNotBlank() || tags.isNotEmpty() ||
-        splits.isNotEmpty() || discountCents != 0L || merchant.isNotBlank() ||
+        splits.isNotEmpty() || discountCents != 0L || feeCents != 0L || merchant.isNotBlank() ||
         counterparty.isNotBlank() || counterpartyContact.isNotBlank() ||
         counterpartyOrg.isNotBlank() || transferToAccount.isNotBlank() ||
         attachments.isNotEmpty() ||
@@ -911,6 +957,7 @@ fun AddTransactionSheet(
             dateTime = dateTime,
             splits = splits,
             discountCents = discountCents,
+            feeCents = feeCents,
             merchant = merchant,
             counterparty = counterparty,
             counterpartyContact = counterpartyContact,
@@ -921,6 +968,7 @@ fun AddTransactionSheet(
             excludeFromBudget = excludeFromBudget,
             attachments = attachments,
             discountOn = discountOn,
+            feeOn = feeOn,
             tagPicked = tagPicked,
             expandedParentId = expandedParentId,
         )
@@ -1040,6 +1088,8 @@ fun AddTransactionSheet(
         dateTime = draft.dateTime
         discountCents = draft.discountCents
         discountOn = draft.discountOn || draft.discountCents > 0L
+        feeCents = draft.feeCents
+        feeOn = draft.feeOn || draft.feeCents > 0L
         merchant = draft.merchant
         counterparty = draft.counterparty
         counterpartyContact = draft.counterpartyContact
@@ -1060,7 +1110,7 @@ fun AddTransactionSheet(
     // 正常退出由 requestDismiss / show=false 边缘的 persistDraftNow() 立即写盘
     val draftJson = remember(
         show, draftEnabled, expr, note, account, transferToAccount, type, selectedCategoryId,
-        selectedParentId, tags, tagPicked, dateTime, discountOn, discountCents,
+        selectedParentId, tags, tagPicked, dateTime, discountOn, discountCents, feeCents, feeOn,
         merchant, counterparty, counterpartyContact, counterpartyOrg, reimburseState, reconciled,
         excludeFromStats, excludeFromBudget, attachments, splits, ledger, expandedParentId, hasContent,
     ) {
@@ -1213,21 +1263,36 @@ fun AddTransactionSheet(
         focusManager.clearFocus()
     }
 
+    // 面板为避让输入法整体上移的距离：由日期备注行的位置测量回写（见面板内容）
+    var panelLift by remember { mutableStateOf(0.dp) }
+    // 短动画阻尼：吸收测量帧间的微小抖动，避免面板来回晃
+    val animatedLift by animateDpAsState(panelLift, tween(durationMillis = 120), label = "panelLift")
+
     // ── 悬浮面板：底部抽屉化（Miuix OverlayBottomSheet）──
     OverlayBottomSheet(
         show = show,
         onDismissRequest = { requestDismiss() },
         title = null,
         defaultWindowInsetsPadding = false,
+        // 液态玻璃容器（NexioSchedule 同款）：底色透明让位给根 modifier 的玻璃面，
+        // 无材质降级时玻璃面自己回画实色底；offset 在玻璃面之前，采样跟随上移避让输入法
+        backgroundColor = Color.Transparent,
+        modifier = Modifier
+            .offset(y = -animatedLift)
+            .ijiGlassSheetSurface(LocalAppBackdrop.current),
     ) {
-        // 备注输入条是浮层（键盘弹出时靠 imePadding 顶到键盘上沿），所以外层用 Box 承载；
-        // 面板本体保持固定高度不变
+        // 系统输入法（备注 / 对方资料）弹出时面板不重排：数字键盘保留、宫格不压缩，
+        // 仅把整个面板从当前位置上移「编辑行底边超出键盘上沿的最小距离」，
+        // 避免按 IME 全高抬升造成的大位移；测量方式见日期备注行的回写注释
+        val density = LocalDensity.current
+        val imeBottomPx = WindowInsets.ime.getBottom(density)
+        val keyboardUp = imeBottomPx > 0
+        val statusBarsInset = WindowInsets.statusBars
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(panelHeight)
                 // 抽屉不代劳系统导航栏（defaultWindowInsetsPadding = false），需自行避让手势条
-                // 左右留白由 Miuix BottomSheetDefaults.insideMargin(24dp) 提供
                 .navigationBarsPadding(),
         ) {
             Column(
@@ -1393,6 +1458,9 @@ fun AddTransactionSheet(
                 Spacer(Modifier.height(LocalDimens.current.cardGap))
 
                 // ── 对方资料（仅借入 / 借出）：直接在面板上就地编辑 ──
+                // 方向必须在弹层内容里现算：OverlayBottomSheet 的弹层宿主只在首帧捕获一次内容 lambda，
+                // 外层局部变量后续的变化传不进来（宫格能刷新是因为它读的是 state，这里同理只能读 state）
+                val borrowDirection = com.iji.app.ui.assets.borrowDirectionOfCategory(selectedCategoryId)
                 if (borrowDirection != null) {
                     Spacer(Modifier.height(LocalDimens.current.cardGap))
                     CounterpartySection(
@@ -1404,30 +1472,69 @@ fun AddTransactionSheet(
                         onContactChange = { counterpartyContact = it.take(50) },
                         onOrgChange = { counterpartyOrg = it.take(40) },
                     )
+                    // 下方紧贴日期行：没有间隙时对方资料块会直接压在时间栏上
+                    Spacer(Modifier.height(LocalDimens.current.cardGap))
                 }
 
-                // ── 日期 + 备注行（固定于键盘上方）；备注就地编辑，不弹二次弹窗 ──
-                DateNoteRow(
-                    dateTime = dateTime,
-                    note = note,
-                    onPickDate = {
-                        endNoteEditing()
-                        showDatePicker = true
+                // ── 日期 + 备注行（固定于键盘上方）；备注行内编辑，不弹二次弹窗 ──
+                // 该行是面板最低的固定内容，避让量 = IME 高度 - 行底边到面板底边的距离。
+                // 距离用「行坐标相对面板内容 Box 坐标系」的差值表达：面板整体平移时两者同步移动，
+                // 差值不变 → 测量结果与 lift 解耦，不存在「测量→位移→再测量」回环，不会晃动
+                Box(
+                    modifier = Modifier.onGloballyPositioned { coords ->
+                        if (!keyboardUp) {
+                            if (panelLift != 0.dp) panelLift = 0.dp
+                            return@onGloballyPositioned
+                        }
+                        val panelCoords = coords.parentLayoutCoordinates?.parentLayoutCoordinates
+                        if (panelCoords == null) return@onGloballyPositioned
+                        val rowBottomInPanel =
+                            panelCoords.localPositionOf(coords, Offset(0f, coords.size.height.toFloat())).y
+                        val distFromPanelBottomPx = panelCoords.size.height - rowBottomInPanel
+                        // 未位移时行底边距屏幕底部 distFromPanelBottomPx，
+                        // 缺口 = IME 高度 - 该距离 + 余量（px 下窗口高恰好相消）
+                        val neededPx = imeBottomPx - distFromPanelBottomPx + with(density) { 8.dp.toPx() }
+                        // 上限：面板顶抬到状态栏为止（面板顶 = 窗口底 - 抽屉总高）
+                        val sheetHeightPx =
+                            panelCoords.parentLayoutCoordinates?.size?.height ?: panelCoords.size.height
+                        val capPx = with(density) { configuration.screenHeightDp.dp.toPx() } -
+                            statusBarsInset.getTop(density) - sheetHeightPx
+                        val newLift = with(density) {
+                            neededPx.coerceIn(0f, capPx.coerceAtLeast(0f)).toDp()
+                        }
+                        if (panelLift != newLift) panelLift = newLift
                     },
-                    onEditNote = { noteEditing = true },
-                )
+                ) {
+                    DateNoteRow(
+                        dateTime = dateTime,
+                        note = note,
+                        editing = noteEditing,
+                        recentNotes = recentNotes,
+                        onPickDate = {
+                            endNoteEditing()
+                            showDatePicker = true
+                        },
+                        onEditNote = { noteEditing = true },
+                        onNoteChange = { note = it },
+                        onDone = { endNoteEditing() },
+                    )
+                }
 
                 Spacer(Modifier.height(LocalDimens.current.cardGap))
 
                 // ── 功能选择排：常用项横滑 + 「更多」常驻收纳低频项 ──
-                val discountApplicable = type != TransactionType.TRANSFER
+                val isTransfer = type == TransactionType.TRANSFER
+                val discountApplicable = type == TransactionType.EXPENSE
                 ActionRow(
                     account = account,
                     tags = tags,
                     tagPicked = tagPicked,
-                    moreCount = moreCount,
+                    // 更多角标同样要在弹层内容里现算，否则「更多」面板改完开关回来数字不刷新
+                    moreCount = listOf(excludeFromStats, excludeFromBudget).count { it },
+                    reimburseInvolved = reimburseState != com.iji.app.data.model.ReimburseState.NONE,
                     onPickAccount = { showAccountDialog = true },
                     onPickTags = { showTagDialog = true },
+                    onOpenReimburse = { showReimburseDialog = true },
                     // 先收起备注输入条：它浮在面板上，不收会把键盘和输入框一起留在「更多」底下
                     onOpenActions = {
                         endNoteEditing()
@@ -1444,6 +1551,12 @@ fun AddTransactionSheet(
                     discountOn = discountOn,
                     showDiscountEntry = discountApplicable,
                     onOpenDiscount = { discountOn = !discountOn },
+                    // 报销 / 垫付只有支出有语义；转账不计收支，低频开关也无从谈起
+                    showReimburseChip = type == TransactionType.EXPENSE,
+                    showMoreEntry = !isTransfer,
+                    showFeeEntry = isTransfer,
+                    feeOn = feeOn,
+                    onOpenFee = { feeOn = !feeOn },
                     attachmentCount = attachments.size,
                     onOpenAttachments = { showAttachmentDialog = true },
                 )
@@ -1456,6 +1569,19 @@ fun AddTransactionSheet(
                         onClick = {
                             endNoteEditing()
                             discountEditing = true
+                        },
+                    )
+                }
+
+                // 转账手续费录入行：默认收起，点「手续费」chip 展开，再点收起（与优惠同一套交互）
+                if (feeOn && isTransfer) {
+                    Spacer(Modifier.height(LocalDimens.current.cardGap))
+                    DiscountInputRow(
+                        title = "手续费",
+                        discountCents = feeCents,
+                        onClick = {
+                            endNoteEditing()
+                            feeEditing = true
                         },
                     )
                 }
@@ -1522,27 +1648,11 @@ fun AddTransactionSheet(
                                 Text(
                                     if (submitting) "保存中…" else "完成",
                                     color = Color.White,
-                                    fontWeight = FontWeight.SemiBold,
+                                    fontWeight = FontWeight.Medium,
                                 )
                             }
                         }
                     }
-                }
-            }
-            // 备注输入浮层：键盘弹出时由 imePadding 顶到键盘上沿
-            if (noteEditing) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .imePadding(),
-                    contentAlignment = Alignment.BottomCenter,
-                ) {
-                    NoteEditor(
-                        note = note,
-                        onNoteChange = { note = it },
-                        onDone = { endNoteEditing() },
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
-                    )
                 }
             }
             // 优惠金额键盘：与主面板同一套按键，不唤起系统输入法
@@ -1550,7 +1660,9 @@ fun AddTransactionSheet(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.28f)),
+                        .background(Color.Black.copy(alpha = 0.28f))
+                        // 蒙层吃掉背景点击：输入金额时点空白不应穿透到面板（误触分类/键盘）
+                        .pointerInput(Unit) { detectTapGestures { } },
                     contentAlignment = Alignment.BottomCenter,
                 ) {
                     DiscountKeypad(
@@ -1563,27 +1675,65 @@ fun AddTransactionSheet(
                     )
                 }
             }
+            // 手续费键盘：与优惠同一套录入组件，仅转账展示
+            if (feeEditing) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.28f))
+                        // 蒙层吃掉背景点击：输入金额时点空白不应穿透到面板（误触分类/键盘）
+                        .pointerInput(Unit) { detectTapGestures { } },
+                    contentAlignment = Alignment.BottomCenter,
+                ) {
+                    DiscountKeypad(
+                        title = "手续费",
+                        initialCents = feeCents,
+                        onCancel = { feeEditing = false },
+                        onConfirm = {
+                            feeCents = it
+                            feeEditing = false
+                        },
+                    )
+                }
+            }
         }
     }
 
     // 「更多」面板叠在记一笔抽屉之上：声明在抽屉之后，返回键才会先关它（后注册者优先）
     MoreOptionsSheet(
         show = showMoreSheet,
-        reimburseState = reimburseState,
-        onReimburseState = { reimburseState = it },
-        merchant = merchant,
-        onMerchantChange = { merchant = it.take(30) },
-        counterparty = counterparty,
-        onCounterpartyChange = { counterparty = it.take(30) },
-        showCounterparty = borrowDirection == null,
-        reconciled = reconciled,
-        onReconciledChange = { reconciled = it },
         excludeFromStats = excludeFromStats,
         onExcludeFromStatsChange = { excludeFromStats = it },
         excludeFromBudget = excludeFromBudget,
         onExcludeFromBudgetChange = { excludeFromBudget = it },
         onDismiss = { showMoreSheet = false },
     )
+
+    // 报销 / 垫付：低频但比「更多」里的开关常用，提到功能排；这里只选状态，点选即生效
+    IjiDialog(
+        show = showReimburseDialog,
+        onDismissRequest = { showReimburseDialog = false },
+        title = "报销 / 垫付",
+    ) {
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            maxItemsInEachRow = 2,
+        ) {
+            com.iji.app.data.model.ReimburseState.entries.forEach { state ->
+                ActionChip(
+                    label = state.label,
+                    selected = reimburseState == state,
+                    // 点选即生效并关闭；「不涉及」即清除报销状态
+                    onClick = {
+                        reimburseState = state
+                        showReimburseDialog = false
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
 }
 
 // ── section 子 Composable（便于复用与预览）──
@@ -1615,7 +1765,7 @@ private fun AmountDisplay(
                     }.let { if (displayCents != 0L) it else TextSecondary },
                     // 金额仍是视觉主角，但不过度撑开面板上半部分
                     fontSize = MaterialTheme.typography.headlineLarge.fontSize,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.Medium,
                 )
             }
         }
@@ -2121,7 +2271,7 @@ private fun TransferAccountCard(
             if (picked) account else "点击选择",
             style = MaterialTheme.typography.bodyLarge,
             color = if (picked) MaterialTheme.colorScheme.onSurface else TextSecondary,
-            fontWeight = if (picked) FontWeight.SemiBold else FontWeight.Normal,
+            fontWeight = if (picked) FontWeight.Medium else FontWeight.Normal,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.End,
@@ -2331,7 +2481,7 @@ private fun ParentCategoryItem(
             category.name,
             style = MaterialTheme.typography.bodySmall,
             color = if (selected) accent else TextSecondary,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
@@ -2373,20 +2523,33 @@ private fun ChildrenBadge(
 /**
  * 日期 + 备注行。
  *
- * **备注点击后由 [NoteEditor] 浮层就地输入**（**不再弹二次弹窗**）：输入条靠 `imePadding()`
- * 顶到键盘上沿，面板本体不动。
+ * **备注行内编辑**：点备注格，那一格原地变成输入框（不弹浮层、不挪位置），
+ * 上方附「最近使用」快捷 chips 一键填入高频词（打车 / 午饭 …）。完成方式：
+ * 键盘 Done / 点面板空白（外层 pointerInput）/ 点日期（顺手去改日期）。
  *
- * 稳定性：编辑态与展示态共用同一字号 / 内边距，备注固定单行（长备注省略号，不撑高行）。
- * 长度上限 50 字（与原来的备注弹窗一致）。
+ * 展示态带 ✎ 图标 = 可编辑字段，与左侧纯展示的日期一眼区分；展示态固定单行省略号，
+ * 编辑态最多 3 行自动增高。长度上限 50 字（与原来的备注弹窗一致）。
  */
 @Composable
 private fun DateNoteRow(
     modifier: Modifier = Modifier,
     dateTime: LocalDateTime,
     note: String,
+    /** true = 备注格原地变成输入框 */
+    editing: Boolean,
+    /** 最近用过的备注（落库时记录），编辑态显示为快捷 chips */
+    recentNotes: List<String>,
     onPickDate: () -> Unit,
     onEditNote: () -> Unit,
+    onNoteChange: (String) -> Unit,
+    onDone: () -> Unit,
 ) {
+    val noteStyle = MaterialTheme.typography.bodyMedium
+    val is24Hour = SettingsRepository.getIs24Hour(LocalContext.current)
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(editing) {
+        if (editing) focusRequester.requestFocus()
+    }
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -2395,9 +2558,14 @@ private fun DateNoteRow(
             .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // 日期：纯文字，点击整块即选日期
+        // 日期：纯文字，点击整块即选日期（12h 模式下 a 随中文 Locale 出「下午」）
         Text(
-            dateTime.format(DateTimeFormatter.ofPattern("M月d日 EEEE HH:mm", Locale.CHINESE)),
+            dateTime.format(
+                DateTimeFormatter.ofPattern(
+                    if (is24Hour) "M月d日 EEEE HH:mm" else "M月d日 EEEE ah:mm",
+                    Locale.CHINESE,
+                )
+            ),
             style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier
                 .clip(RoundedCornerShape(Radius.xl))
@@ -2406,86 +2574,91 @@ private fun DateNoteRow(
         )
         Spacer(Modifier.width(10.dp))
 
-        // 展示态：整块（含右侧空白）可点，一点即打开浮层输入条
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .clip(RoundedCornerShape(Radius.xl))
-                .clickable { onEditNote() }
-                .padding(horizontal = 2.dp, vertical = 4.dp),
-            contentAlignment = Alignment.CenterEnd,
-        ) {
-            Text(
-                if (note.isEmpty()) "点击填写备注" else note,
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (note.isEmpty()) TextSecondary else MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-/** 备注输入条（浮层）：与 [DateNoteRow] 同样式，靠 `imePadding()` 落在键盘上沿 */
-@Composable
-private fun NoteEditor(
-    modifier: Modifier = Modifier,
-    note: String,
-    onNoteChange: (String) -> Unit,
-    onDone: () -> Unit,
-) {
-    val noteStyle = MaterialTheme.typography.bodyMedium
-    val focusRequester = remember { FocusRequester() }
-    // onFocusChanged 的首次回调就是「未聚焦」，直接当收起信号会让编辑态一出现就退出，
-    // 所以先记「曾聚焦」，只有聚焦过再失焦（点空白 / 点日期 / 点键盘等）才收起。
-    var everFocused by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { focusRequester.requestFocus() }
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(Radius.xl))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.95f))
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        BasicTextField(
-            value = note,
-            onValueChange = { onNoteChange(it.take(50)) },
-            singleLine = true,
-            textStyle = noteStyle.copy(color = MaterialTheme.colorScheme.onSurface, textAlign = TextAlign.Start),
-            cursorBrush = SolidColor(MiuixPrimary),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { onDone() }),
-            modifier = Modifier
-                .weight(1f)
-                .focusRequester(focusRequester)
-                .onFocusChanged { state ->
-                    if (state.isFocused) everFocused = true else if (everFocused) onDone()
-                },
-            decorationBox = { innerTextField ->
-                Box(
+        if (editing) {
+            // 编辑态：快捷 chips + 输入框，原格位置不动、随内容自动增高（最多 3 行）
+            Column(modifier = Modifier.weight(1f)) {
+                if (recentNotes.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "最近",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary,
+                        )
+                        recentNotes.take(4).forEach { recent ->
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(Radius.sm))
+                                    .background(MaterialTheme.colorScheme.surface)
+                                    .clickable { onNoteChange(recent) }
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                            ) {
+                                Text(
+                                    recent,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                }
+                BasicTextField(
+                    value = note,
+                    onValueChange = { onNoteChange(it.take(50)) },
+                    textStyle = noteStyle.copy(color = MaterialTheme.colorScheme.onSurface),
+                    cursorBrush = SolidColor(MiuixPrimary),
+                    minLines = 1,
+                    maxLines = 3,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { onDone() }),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 2.dp, vertical = 4.dp),
-                    contentAlignment = Alignment.CenterEnd,
-                ) {
-                    if (note.isEmpty()) {
-                        Text("备注", style = noteStyle, color = TextSecondary, maxLines = 1)
-                    }
-                    innerTextField()
+                        .focusRequester(focusRequester),
+                    decorationBox = { innerTextField ->
+                        Box(modifier = Modifier.padding(horizontal = 2.dp, vertical = 4.dp)) {
+                            if (note.isEmpty()) {
+                                Text("备注", style = noteStyle, color = TextSecondary, maxLines = 1)
+                            }
+                            innerTextField()
+                        }
+                    },
+                )
+            }
+        } else {
+            // 展示态：✎ 图标 = 可编辑字段，与左侧纯展示的日期区分；整块可点
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(Radius.xl))
+                    .clickable { onEditNote() }
+                    .padding(horizontal = 2.dp, vertical = 4.dp),
+                contentAlignment = Alignment.CenterEnd,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        MiuixIcons.Edit,
+                        contentDescription = null,
+                        tint = if (note.isEmpty()) TextSecondary else MiuixPrimary,
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        if (note.isEmpty()) "填写备注" else note,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (note.isEmpty()) TextSecondary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
-            },
-        )
-        Spacer(Modifier.width(8.dp))
-        Text(
-            "完成",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MiuixPrimary,
-            modifier = Modifier
-                .clip(RoundedCornerShape(Radius.sm))
-                .clickable { onDone() }
-                .padding(vertical = 4.dp, horizontal = 2.dp),
-        )
+            }
+        }
     }
 }
 
@@ -2496,8 +2669,11 @@ private fun ActionRow(
     tagPicked: Boolean,
     /** 「更多」面板里已设置的项数：0 = 不高亮、不计数 */
     moreCount: Int,
+    /** 报销 / 垫付是否已设置（状态 ≠ 不涉及）：chip 高亮 */
+    reimburseInvolved: Boolean,
     onPickAccount: () -> Unit,
     onPickTags: () -> Unit,
+    onOpenReimburse: () -> Unit,
     onOpenActions: () -> Unit,
     /**
      * 是否显示账户 chip。转账恒为 false：转出 / 转入在中部 [TransferPanel] 里选，
@@ -2516,24 +2692,60 @@ private fun ActionRow(
     /** 转账没有优惠语义，不显示入口 */
     showDiscountEntry: Boolean = true,
     onOpenDiscount: () -> Unit = {},
+    /** 报销 / 垫付：仅支出有语义，收入 / 转账不显示 */
+    showReimburseChip: Boolean = true,
+    /** 「更多」入口：转账不计收支 / 预算，低频开关无从谈起，不显示 */
+    showMoreEntry: Boolean = true,
+    /** 转账手续费：feeOn 控制录入行展开，chip 点击切换 */
+    feeOn: Boolean = false,
+    showFeeEntry: Boolean = false,
+    onOpenFee: () -> Unit = {},
     /** 附件 */
     attachmentCount: Int = 0,
     onOpenAttachments: () -> Unit = {},
 ) {
     val scrollState = rememberScrollState()
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
+    // 不固定「更多」在右侧：它就是横滑排的最后一颗 chip，滑到头就能看到
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            // Offscreen 合成：让下面的 DstIn 遮罩只作用于这一排的内容，
+            // 淡出为**透明**而非叠一层背景色——暗色模式下 chip 底色比背景亮，
+            // 色块渐变会糊出一道暗斑，透明度遮罩则两种模式都干净
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                // 左缘还有 chip 被滑出屏幕时才渐隐（与右缘对称），提示可以往回滑
+                if (scrollState.canScrollBackward) {
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            0f to Color.Black.copy(alpha = 0f),
+                            0.12f to Color.Black.copy(alpha = 1f),
+                            1f to Color.Black.copy(alpha = 1f),
+                        ),
+                        blendMode = BlendMode.DstIn,
+                    )
+                }
+                // 右缘还有 chip 被藏在屏幕外时才渐隐，提示这一排可以滑
+                if (scrollState.canScrollForward) {
+                    drawRect(
+                        brush = Brush.horizontalGradient(
+                            0f to Color.Black.copy(alpha = 1f),
+                            0.88f to Color.Black.copy(alpha = 1f),
+                            1f to Color.Black.copy(alpha = 0f),
+                        ),
+                        blendMode = BlendMode.DstIn,
+                    )
+                }
+            },
     ) {
-        // 常用项横滑；「更多」固定在右侧，窄屏也能直接看到
-        Box(modifier = Modifier.weight(1f)) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(scrollState),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(scrollState),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
                 if (templateCount != null) {
                     ActionChip(label = "模板 $templateCount", selected = false, onClick = onOpenTemplates)
                 }
@@ -2560,6 +2772,14 @@ private fun ActionRow(
                 if (showDiscountEntry) {
                     ActionChip(label = "优惠", selected = discountOn, onClick = onOpenDiscount)
                 }
+                // 转账手续费：优惠的位置换成手续费（仅转账显示）；亮灭跟随 feeOn
+                if (showFeeEntry) {
+                    ActionChip(label = "手续费", selected = feeOn, onClick = onOpenFee)
+                }
+                // 报销 / 垫付：点开小弹窗选状态，不塞进「更多」；收入 / 转账不显示
+                if (showReimburseChip) {
+                    ActionChip(label = "报销", selected = reimburseInvolved, onClick = onOpenReimburse)
+                }
                 ActionChip(
                     label = if (tagPicked) "标签 ${tags.size}" else "标签",
                     selected = tagPicked,
@@ -2570,33 +2790,17 @@ private fun ActionRow(
                     selected = attachmentCount > 0,
                     onClick = onOpenAttachments,
                 )
-            }
-            // 右缘渐隐：右侧还有 chip 被藏在屏幕外时才出现，提示这一排可以滑。
-            // 外层 matchParentSize 只做定位（不参与测量，不会把这一排撑高），渐隐本身只占右缘 32dp
-            if (scrollState.canScrollForward) {
-                Box(modifier = Modifier.matchParentSize()) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.CenterEnd)
-                            .fillMaxHeight()
-                            .width(32.dp)
-                            .background(
-                                Brush.horizontalGradient(
-                                    listOf(Color.Transparent, MaterialTheme.colorScheme.background),
-                                ),
-                            ),
+                // 「更多」排在最后：不固定右侧，滑到头即是；转账不显示
+                if (showMoreEntry) {
+                    ActionChip(
+                        label = if (moreCount > 0) "更多 $moreCount" else "更多",
+                        selected = moreCount > 0,
+                        onClick = onOpenActions,
                     )
                 }
             }
         }
-        Spacer(Modifier.width(6.dp))
-        ActionChip(
-            label = if (moreCount > 0) "更多 $moreCount" else "更多",
-            selected = moreCount > 0,
-            onClick = onOpenActions,
-        )
     }
-}
 
 /**
  * 对方资料区（借入 / 借出专用）：姓名 / 联系方式 / 单位，三个字段并排一行。
@@ -2624,19 +2828,21 @@ private fun CounterpartySection(
             .clip(RoundedCornerShape(Radius.lg))
             // 不透明：键盘弹出时这一块会浮到分类宫格上方，半透明会把下面的图标透出来
             .background(MaterialTheme.colorScheme.surfaceVariant)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
         Text(
             if (direction == com.iji.app.ui.assets.BorrowDirection.BORROW) "对方资料 · 出借人" else "对方资料 · 借款人",
             style = MaterialTheme.typography.bodySmall,
             color = TextSecondary,
         )
-        Spacer(Modifier.height(4.dp))
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Miuix 默认 insideMargin 是 16dp：并排三个字段时占位文案顶边、整块过高，压到 10/8 才是紧凑的一行输入
             top.yukonga.miuix.kmp.basic.TextField(
                 value = name,
                 onValueChange = onNameChange,
                 modifier = Modifier.weight(1f),
+                insideMargin = DpSize(10.dp, 8.dp),
                 label = "姓名",
                 useLabelAsPlaceholder = true,
                 // 三个字段并排，必须单行：多行会把整块高度撑开、挤掉分类宫格
@@ -2646,6 +2852,7 @@ private fun CounterpartySection(
                 value = contact,
                 onValueChange = onContactChange,
                 modifier = Modifier.weight(1.3f),
+                insideMargin = DpSize(10.dp, 8.dp),
                 label = "电话 / 微信",
                 useLabelAsPlaceholder = true,
                 singleLine = true,
@@ -2654,6 +2861,7 @@ private fun CounterpartySection(
                 value = org,
                 onValueChange = onOrgChange,
                 modifier = Modifier.weight(1f),
+                insideMargin = DpSize(10.dp, 8.dp),
                 label = "单位",
                 useLabelAsPlaceholder = true,
                 singleLine = true,
@@ -2663,99 +2871,65 @@ private fun CounterpartySection(
 }
 
 /**
- * 「更多」底部面板：报销 / 垫付、已对账、计入标记、商家 / 对方。
+ * 「更多」底部面板：计入收支、计入预算。
  *
- * 全部平铺在一层、改即生效（MIUI 设置面板的做法）：此前「更多 → 商家/对方 → 弹窗」
- * 「更多 → 计入标记 → 弹窗」要三步才能打第一个字。没有「确定」按钮，关闭 = 收起而非撤销，
- * 也就不存在「改了没点确定」的歧义。
- *
- * 这些字段实体与领域模型里早已存在，但此前没有录入入口，数据永远是空值，
- * 商家归因、应收核销、对账也就无从谈起。
+ * 只留真正的低频开关：报销提到功能排 chip，商家 / 对方输入卡与已对账开关已删
+ * （编辑时原值透传，自动记账写入的数据不受影响）。全部改即生效（MIUI 设置面板的做法），
+ * 没有「确定」按钮，关闭 = 收起而非撤销。
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun MoreOptionsSheet(
     show: Boolean,
-    reimburseState: com.iji.app.data.model.ReimburseState,
-    onReimburseState: (com.iji.app.data.model.ReimburseState) -> Unit,
-    merchant: String,
-    onMerchantChange: (String) -> Unit,
-    counterparty: String,
-    onCounterpartyChange: (String) -> Unit,
-    /** 借入 / 借出分类下「对方」已由面板上的「对方资料」区承担，这里不再重复一个同名输入框 */
-    showCounterparty: Boolean,
-    reconciled: Boolean,
-    onReconciledChange: (Boolean) -> Unit,
     excludeFromStats: Boolean,
     onExcludeFromStatsChange: (Boolean) -> Unit,
     excludeFromBudget: Boolean,
     onExcludeFromBudgetChange: (Boolean) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    // 报销选项默认收起：多数账单不涉及，四个 chip 常驻会把开关区顶出首屏
-    var reimburseExpanded by rememberSaveable { mutableStateOf(false) }
-    val focusManager = LocalFocusManager.current
     RegisterOverlayBackLayer(show = show, onDismiss = onDismiss, label = "more-sheet")
 
     OverlayBottomSheet(
         show = show,
         onDismissRequest = onDismiss,
-        title = null,
+        // NexioSchedule 弹层头部排布：× 玻璃圆钮居左、标题居中（Miuix 标题槽自带居中排版）
+        title = "更多",
+        startAction = {
+            LiquidTopBarButton(
+                onClick = onDismiss,
+                icon = MiuixIcons.Close,
+                contentDescription = "关闭",
+                backdrop = LocalAppBackdrop.current,
+                // 弹层头部圆钮常显玻璃，与 NexioSchedule 弹层顶栏材质同态
+                backdropAlpha = 1f,
+                shadowAlpha = 1f,
+                modifier = Modifier.padding(start = 18.dp),
+            )
+        },
         defaultWindowInsetsPadding = false,
-        // 标题整行放进弹层自带的标题槽：title=null 时该槽是 18dp 死空白，填上内容即消除
-        startAction = { MoreSheetHeader(onClose = onDismiss) },
+        // 液态玻璃容器（同记一笔抽屉）：透明底让位给根 modifier 的玻璃面
+        backgroundColor = Color.Transparent,
+        modifier = Modifier.ijiGlassSheetSurface(LocalAppBackdrop.current),
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                // 抽屉不做系统 insets（defaultWindowInsetsPadding = false），自行避让手势条与键盘
+                // 抽屉不做系统 insets（defaultWindowInsetsPadding = false），自行避让手势条
                 .navigationBarsPadding()
-                .imePadding()
                 .padding(horizontal = 12.dp)
                 .padding(bottom = 12.dp),
         ) {
-            IjiFormSectionTitle("标记")
-            IjiFormCard {
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-                    ReimburseRow(
-                        state = reimburseState,
-                        expanded = reimburseExpanded,
-                        onToggle = { reimburseExpanded = !reimburseExpanded },
-                    )
-                    AnimatedVisibility(
-                        visible = reimburseExpanded,
-                        enter = expandVertically() + fadeIn(),
-                        exit = shrinkVertically() + fadeOut(),
-                    ) {
-                        // 2×2 等宽：四个 chip 一排放不下（256dp 内容宽），自然换行会成 3+1 的不对称布局
-                        FlowRow(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                            maxItemsInEachRow = 2,
-                        ) {
-                            com.iji.app.data.model.ReimburseState.entries.forEach { state ->
-                                ActionChip(
-                                    label = reimburseStateLabel(state),
-                                    selected = reimburseState == state,
-                                    onClick = { onReimburseState(state) },
-                                    modifier = Modifier.weight(1f),
-                                )
-                            }
-                        }
-                    }
-                }
-                IjiFormDivider()
-                IjiSwitchRow(
-                    title = "已对账",
-                    desc = "与银行 / 支付账单核对无误后打开",
-                    checked = reconciled,
-                    onCheckedChange = onReconciledChange,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            // 原标题行内的「改即生效」提示随标题居中移出头部，落到分组标题行右端
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+                IjiFormSectionTitle("标记", Modifier.weight(1f))
+                Text(
+                    "改动即时生效",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    modifier = Modifier.padding(start = 8.dp, bottom = 6.dp),
                 )
-                IjiFormDivider()
+            }
+            IjiFormCard {
                 IjiSwitchRow(
                     title = "计入收支",
                     desc = "关闭后不计入本月收支统计与分类汇总",
@@ -2772,148 +2946,18 @@ private fun MoreOptionsSheet(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                 )
             }
-
-            IjiFormSectionTitle("对象", modifier = Modifier.padding(top = 16.dp))
-            IjiFormCard {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    SheetFieldLabel("商家 / 收款方")
-                    IjiFormTextField(
-                        value = merchant,
-                        onValueChange = onMerchantChange,
-                        placeholder = "如：美团、滴滴、某某超市",
-                        // 下面还有「对方」就跳过去，没有就直接收键盘
-                        keyboardOptions = KeyboardOptions(
-                            imeAction = if (showCounterparty) ImeAction.Next else ImeAction.Done,
-                        ),
-                        keyboardActions = KeyboardActions(
-                            onNext = { focusManager.moveFocus(FocusDirection.Down) },
-                            onDone = { focusManager.clearFocus() },
-                        ),
-                    )
-                    if (showCounterparty) {
-                        Spacer(Modifier.height(14.dp))
-                        SheetFieldLabel("对方（借款人 / 报销项目）")
-                        IjiFormTextField(
-                            value = counterparty,
-                            onValueChange = onCounterpartyChange,
-                            placeholder = "姓名或项目名",
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                            keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() }),
-                        )
-                    }
-                }
-            }
         }
     }
 }
 
-private fun reimburseStateLabel(state: com.iji.app.data.model.ReimburseState): String = when (state) {
-    com.iji.app.data.model.ReimburseState.NONE -> "不涉及"
-    com.iji.app.data.model.ReimburseState.PENDING -> "待处理"
-    com.iji.app.data.model.ReimburseState.PENDING_CONFIRM -> "待确认"
-    com.iji.app.data.model.ReimburseState.SETTLED -> "已结清"
-}
-
-/** 弹层头部：标题 + 「改即生效」提示 + 关闭按钮，单行排布（挂在弹层自带的标题槽） */
-@Composable
-private fun MoreSheetHeader(onClose: () -> Unit) {
-    Row(
-        // fillMaxWidth 让提示文字吃掉中间弹性宽度，× 才能贴到行右缘
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            "更多",
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-        )
-        Spacer(Modifier.width(8.dp))
-        Text(
-            "改动即时生效",
-            style = MaterialTheme.typography.bodySmall,
-            color = TextSecondary,
-            maxLines = 1,
-            modifier = Modifier.weight(1f),
-        )
-        Icon(
-            MiuixIcons.Close,
-            contentDescription = "关闭",
-            tint = TextSecondary,
-            modifier = Modifier
-                // 点击区保持 48dp（项目触摸目标下限），只把图标画小（图标选择弹层同款手法）
-                .size(48.dp)
-                .offset(x = 6.dp)
-                .clip(CircleShape)
-                .clickable(onClick = onClose)
-                .padding(14.dp),
-        )
-    }
-}
-
-/** 报销 / 垫付行：左标题、右当前状态 + 可旋转的展开箭头，点击展开 / 收起四个状态 chip */
-@Composable
-private fun ReimburseRow(
-    state: com.iji.app.data.model.ReimburseState,
-    expanded: Boolean,
-    onToggle: () -> Unit,
-) {
-    val involved = state != com.iji.app.data.model.ReimburseState.NONE
-    // 箭头跟手转：收起朝下、展开朝上
-    val chevronAngle by animateFloatAsState(if (expanded) -90f else 90f, label = "chevron")
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            // 点击区兜到 44dp，与开关行等高
-            .heightIn(min = 44.dp)
-            .clip(RoundedCornerShape(Radius.md))
-            .clickable(onClick = onToggle),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            "报销 / 垫付",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f),
-        )
-        Text(
-            reimburseStateLabel(state),
-            style = MaterialTheme.typography.bodySmall,
-            color = if (involved) MiuixPrimary else TextSecondary,
-            fontWeight = if (involved) FontWeight.SemiBold else FontWeight.Normal,
-        )
-        Spacer(Modifier.width(4.dp))
-        Icon(
-            MiuixIcons.ChevronForward,
-            contentDescription = if (expanded) "收起" else "展开",
-            tint = TextSecondary,
-            modifier = Modifier
-                .size(16.dp)
-                .rotate(chevronAngle),
-        )
-    }
-}
-
-/** 弹层卡片内的字段名：固定在输入框外，输入框内只留占位文字 */
-@Composable
-private fun SheetFieldLabel(text: String) {
-    Text(
-        text,
-        modifier = Modifier.padding(start = 4.dp, bottom = 8.dp),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
-        fontWeight = FontWeight.Medium,
-    )
-}
-
 // ── 计入标记 / 优惠 / 附件 ──
 
-/** 优惠金额行（仅支出展示）：只读展示，点击后由面板内键盘录入 */
+/** 金额录入行（优惠 / 手续费）：只读展示，点击后由面板内键盘录入 */
 @Composable
 private fun DiscountInputRow(
     discountCents: Long,
     onClick: () -> Unit,
+    title: String = "优惠金额",
 ) {
     Row(
         modifier = Modifier
@@ -2925,7 +2969,7 @@ private fun DiscountInputRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            "优惠金额",
+            title,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.weight(1f),
@@ -2948,6 +2992,7 @@ private fun DiscountKeypad(
     initialCents: Long,
     onCancel: () -> Unit,
     onConfirm: (Long) -> Unit,
+    title: String = "优惠金额",
 ) {
     var text by remember {
         mutableStateOf(if (initialCents == 0L) "" else "%.2f".format(initialCents / 100.0))
@@ -2972,7 +3017,7 @@ private fun DiscountKeypad(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                "优惠金额",
+                title,
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextSecondary,
             )
@@ -2981,7 +3026,7 @@ private fun DiscountKeypad(
                 text.ifEmpty { "0" },
                 style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.onSurface,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Medium,
             )
             Spacer(Modifier.width(12.dp))
             Text(
@@ -3027,7 +3072,7 @@ private fun DiscountKeypad(
                         .fillMaxWidth()
                         .height(50.dp),
                 ) {
-                    Text("完成", color = Color.White, fontWeight = FontWeight.SemiBold)
+                    Text("完成", color = Color.White, fontWeight = FontWeight.Medium)
                 }
             }
         }
@@ -3304,7 +3349,7 @@ private fun ActionChip(
                     else -> TextSecondary
                 },
                 fontWeight = when {
-                    selected -> FontWeight.SemiBold
+                    selected -> FontWeight.Medium
                     isCurrentValue -> FontWeight.Medium
                     else -> FontWeight.Normal
                 },
@@ -3380,7 +3425,7 @@ private fun AccountPickerDialog(
                             name,
                             style = MaterialTheme.typography.bodyLarge,
                             color = if (isSel) MiuixPrimary else MaterialTheme.colorScheme.onSurface,
-                            fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Normal,
+                            fontWeight = if (isSel) FontWeight.Medium else FontWeight.Normal,
                             modifier = Modifier.weight(1f),
                         )
                         balances[name]?.let {
@@ -3463,7 +3508,7 @@ internal fun TagSelectDialog(
                                 tag,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = if (tag in picked) IncomeGreen else TextSecondary,
-                                fontWeight = if (tag in picked) FontWeight.SemiBold else FontWeight.Normal,
+                                fontWeight = if (tag in picked) FontWeight.Medium else FontWeight.Normal,
                             )
                         }
                     }
@@ -3587,7 +3632,7 @@ private fun CategoryCell(
             category.name,
             style = MaterialTheme.typography.bodySmall,
             color = if (selected) accent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.70f),
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,

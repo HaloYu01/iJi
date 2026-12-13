@@ -1,5 +1,5 @@
 name = "iji-update"
-main = "worker.js"
+main = "worker.ts"
 compatibility_date = "2026-11-11"
 
 # 部署到 donghy661349 账户后的域名是 https://iji-update.donghy661349.workers.dev/，

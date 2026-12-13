@@ -2,6 +2,7 @@ package com.iji.app.update
 
 import android.content.Context
 import com.iji.app.data.repository.SettingsRepository
+import com.iji.app.diag.AppDiag
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -34,7 +35,8 @@ sealed interface UpdateState {
 /**
  * 更新流程的**唯一**状态机（进程级）。
  *
- * 两个入口共用它：A = App 启动静默检查后弹窗，B = 关于页「检查更新」手动打开。
+ * 两个 UI 入口共用它：A = App 启动静默检查后弹窗（UpdateDialog），
+ * B = 「检查更新」子页（UpdateScreen，直接驱动 check / download / install）。
  * 状态放在 Application 级作用域而不是 `rememberCoroutineScope`：下载中用户点「后台下载」
  * 关掉弹窗后，任务不能随组合销毁被取消（与无障碍截屏那条踩坑同理）。
  * A / B 因此也不会并发下载同一个 `.part` 文件。
@@ -87,15 +89,6 @@ object UpdateFlow {
         val today: String,
         val lastCheck: String,
     )
-
-    /** B：关于页点「检查更新」。正在下载/安装时只把弹窗重新显示出来，不打断任务 */
-    fun openManual(context: Context) {
-        _show.value = true
-        when (_state.value) {
-            is UpdateState.Downloading, is UpdateState.Installing -> return
-            else -> check(context)
-        }
-    }
 
     /** 真实联网检查：只得到「有新版本」，绝不自动开始下载 */
     fun check(context: Context) {
@@ -193,6 +186,17 @@ object UpdateFlow {
         if (s is UpdateState.Installing) _state.value = UpdateState.Ready(s.info, s.file)
     }
 
-    private suspend fun runCheck(context: Context): UpdateChecker.CheckResult =
-        UpdateChecker.check(currentVersion(context))
+    private suspend fun runCheck(context: Context): UpdateChecker.CheckResult {
+        val result = UpdateChecker.check(currentVersion(context))
+        // 启动自动检查失败时静默，用户毫无感知，只有这里能留下线索
+        when (result) {
+            is UpdateChecker.CheckResult.UpToDate ->
+                AppDiag.log("检查更新：已是最新")
+            is UpdateChecker.CheckResult.Available ->
+                AppDiag.log("检查更新：发现新版本 ${result.info.version}")
+            is UpdateChecker.CheckResult.Failed ->
+                AppDiag.log("检查更新失败：${result.reason.replace('\n', ' ')}")
+        }
+        return result
+    }
 }

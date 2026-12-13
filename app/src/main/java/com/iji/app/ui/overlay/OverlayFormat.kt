@@ -2,6 +2,7 @@ package com.iji.app.ui.overlay
 
 import com.iji.app.ai.BillDraft
 import com.iji.app.data.model.TransactionType
+import com.iji.app.ui.components.formatTime
 import java.time.LocalDate
 import java.util.Locale
 
@@ -30,16 +31,13 @@ internal object OverlayFormat {
 
     fun amountLabel(draft: BillDraft): String = amountLabel(draft.type, draft.amountCents)
 
-    /** 当天的第几分钟 → `HH:mm`；-1（未指定）返回空串 */
-    fun timeLabel(minuteOfDay: Int): String {
-        if (minuteOfDay < 0) return ""
-        val safe = minuteOfDay.coerceIn(0, 24 * 60 - 1)
-        return String.format(Locale.CHINA, "%02d:%02d", safe / 60, safe % 60)
-    }
+    /** 当天的第几分钟 → `HH:mm`；-1（未指定）返回空串。委托 [formatTime]（小时制唯一出口） */
+    fun timeLabel(minuteOfDay: Int, is24Hour: Boolean = true): String =
+        formatTime(minuteOfDay, is24Hour)
 
     /** 账单时间展示：有时分 → `2026-11-03 13:03`；只有日期 → `2026-11-03` */
-    fun dateTimeLabel(date: LocalDate, minuteOfDay: Int): String {
-        val time = timeLabel(minuteOfDay)
+    fun dateTimeLabel(date: LocalDate, minuteOfDay: Int, is24Hour: Boolean = true): String {
+        val time = timeLabel(minuteOfDay, is24Hour)
         return if (time.isEmpty()) date.toString() else "$date $time"
     }
 

@@ -51,6 +51,8 @@ import androidx.compose.ui.unit.dp
 import com.iji.app.data.model.AccountType
 import com.iji.app.ui.components.AccountIconImage
 import com.iji.app.ui.components.IjiFormTextField
+import com.iji.app.ui.components.ijiGlassSheetSurface
+import com.iji.app.ui.effects.glass.LocalAppBackdrop
 import com.iji.app.ui.theme.IjiIconSize
 import com.iji.app.ui.theme.MiuixPrimary
 import com.iji.app.ui.theme.Radius
@@ -98,6 +100,10 @@ internal fun AccountIconPickerSheet(
         onDismissRequest = onDismissRequest,
         title = null,
         defaultWindowInsetsPadding = false,
+        // 液态玻璃容器（同记一笔抽屉）：透明底让位给根 modifier 的玻璃面，
+        // 圆角由玻璃面按 NexioSchedule 口径随屏幕圆角
+        backgroundColor = Color.Transparent,
+        modifier = Modifier.ijiGlassSheetSurface(LocalAppBackdrop.current),
         // 标题整行放进弹层自带的标题槽：title=null 时该槽是 18dp 死空白，填上内容即消除
         startAction = {
             IconSheetHeader(
@@ -175,7 +181,7 @@ private fun IconSheetHeader(
         Text(
             "选择图标",
             style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Medium,
         )
         Spacer(Modifier.width(8.dp))
         Text(
@@ -226,7 +232,7 @@ private fun IconTypeRail(
                 type.label,
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (isSelected) MiuixPrimary else TextSecondary,
-                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
                 textAlign = TextAlign.Center,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -396,7 +402,7 @@ private fun IconCell(
                 iconName,
                 style = MaterialTheme.typography.bodySmall,
                 color = if (selected) MiuixPrimary else MaterialTheme.colorScheme.onSurface,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,

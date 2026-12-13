@@ -10,7 +10,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import android.content.Context
+import com.iji.app.data.repository.SettingsRepository
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 // 与 M3 的 lightColorScheme/darkColorScheme 同名，别称导入以免歧义
 import top.yukonga.miuix.kmp.theme.darkColorScheme as miuixDarkColorScheme
@@ -71,6 +74,53 @@ object ThemeState {
     var themeMode by mutableStateOf("system")
 }
 
+/** 开关颜色档：一个选项 = 名称 + 亮/暗两档取色（浅色模式用亮档、深色模式用暗档） */
+data class SwitchAccentOption(
+    val id: String,
+    val label: String,
+    val light: Color,
+    val dark: Color,
+)
+
+/**
+ * 全局开关颜色（偏好设置「外观与手感 → 开关颜色」）：全 App 开关勾选态的取色收口。
+ * 改档即时重组并持久化；冷启动由 MainActivity 随主题一起载入。
+ *
+ * 范围刻意只收「开关」：按钮 / 徽标 / 光标仍走各自的主色，选档不会全局换肤——
+ * MiuixBlue 档的亮/暗取色与出厂主题 primary 完全一致，不选就是默认外观。
+ */
+object SwitchAccentState {
+    private const val KEY = "switch_accent_color"
+
+    val options = listOf(
+        SwitchAccentOption("miuix_blue", "蓝色", MiuixPrimary, MiuixPrimaryDark),
+        SwitchAccentOption("apple_green", "绿色", Color(0xFF34C759), Color(0xFF30D158)),
+        SwitchAccentOption("purple", "紫色", Color(0xFFAF52DE), Color(0xFFBF5AF2)),
+        SwitchAccentOption("yellow", "黄色", Color(0xFFE6A700), Color(0xFFF0B429)),
+    )
+
+    var colorId by mutableStateOf(options.first().id)
+        private set
+
+    fun init(context: Context) {
+        val stored = SettingsRepository.getString(context, KEY, options.first().id)
+        colorId = if (options.any { it.id == stored }) stored else options.first().id
+    }
+
+    fun setColor(context: Context, id: String) {
+        colorId = id
+        SettingsRepository.setString(context, KEY, id)
+    }
+
+    fun option(id: String): SwitchAccentOption = options.firstOrNull { it.id == id } ?: options.first()
+
+    /** 当前选中档在给定明暗档下的取色 */
+    fun color(dark: Boolean): Color = option(colorId).let { if (dark) it.dark else it.light }
+}
+
+/** 当前全局开关颜色：IjiTheme 在主题根按生效明暗档注入，所有开关组件读这里取色 */
+val LocalSwitchAccent = staticCompositionLocalOf { MiuixPrimary }
+
 @Composable
 fun IjiTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
@@ -100,6 +150,8 @@ fun IjiTheme(
             val toggleableHaptics = ToggleableHapticFeedback(LocalHapticFeedback.current)
             CompositionLocalProvider(
                 LocalSquircleEnabled provides true,
+                // 全局开关颜色：按生效明暗档取当前档的亮/暗取色，所有开关统一从这里取色
+                LocalSwitchAccent provides SwitchAccentState.color(isDark),
                 // App 所有主要按钮的统一按压反馈：水波纹(MiuixIndication) + 按压缩放(SinkFeedback 0.94)。
                 // Miuix 的 Button / IconButton / TextButton 的 indication 默认取 LocalIndication.current，
                 // 因此在这里全局注入即可，无需逐个调用点传参；单个按钮想覆盖就显式传 indication。

@@ -1,6 +1,7 @@
 package com.iji.app.ui.components
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
@@ -18,15 +19,23 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.iji.app.ui.theme.LocalDimens
+import com.iji.app.ui.theme.LocalSwitchAccent
 import com.iji.app.ui.theme.Radius
 import com.iji.app.ui.theme.TextSecondary
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Switch
+import top.yukonga.miuix.kmp.basic.SwitchColors as MiuixSwitchColors
+import top.yukonga.miuix.kmp.basic.SwitchDefaults as MiuixSwitchDefaults
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.basic.ArrowRight
 import top.yukonga.miuix.kmp.icon.basic.ArrowUpDown
@@ -41,6 +50,8 @@ import top.yukonga.miuix.kmp.icon.basic.ArrowUpDown
  * - 分组小标题距自己那张卡片 10dp，组与组之间由外层 `Arrangement.spacedBy(12.dp)` 给；
  * - 行内边距左右 20dp、上下 16dp（行高 60dp）；组内**不画分隔线**，靠行高与留白分行，
  *   [IjiSettingsDivider] 只保留为组内行间距的调用点占位。
+ *
+ * 单卡分组用它；「总开关独占一卡 + 子项各自成卡」的多卡分组走 [IjiSettingsGroup]。
  */
 @Composable
 fun IjiSettingsSection(
@@ -59,6 +70,39 @@ fun IjiSettingsSection(
     }
 }
 
+/** 与 [IjiSettingsSection] 的卡完全同规格的单张设置卡片，供 [IjiSettingsGroup] 按样张粒度拼装 */
+@Composable
+fun IjiSettingsCard(content: @Composable ColumnScope.() -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        cornerRadius = Radius.xxl,
+        colors = CardDefaults.defaultColors(MaterialTheme.colorScheme.surface),
+    ) {
+        Column(content = content)
+    }
+}
+
+/**
+ * 「小标题 + 多张同级卡片」的设置分组（Nexio 课程提醒页样张的卡片粒度）：
+ * 总开关独占一卡，随开关展开的子项各自成卡。标题距首卡 10dp（同 [IjiSettingsSection]），
+ * 卡间距用全局 cardGap。
+ */
+@Composable
+fun IjiSettingsGroup(
+    title: String,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column {
+        SmallTitle(text = title, insideMargin = PaddingValues(bottom = 10.dp))
+        // 卡间距只在卡片之间生效，别把小标题也编进 spacedBy——否则标题距首卡 = 10dp + cardGap，
+        // 比单卡分组凭空多出一截（真机截图比对过）
+        Column(
+            verticalArrangement = Arrangement.spacedBy(LocalDimens.current.cardGap),
+            content = content,
+        )
+    }
+}
+
 /**
  * 组内行间占位（画在行与行之间，别放在最后一行后面）。
  *
@@ -74,6 +118,7 @@ fun IjiSettingsDivider() = Unit
  *
  * @param subtitle 补充说明，**只在标题不足以说清时**才给（尽量一行写完）
  * @param onClick  整行可点时为非空；开关行传 null，避免滑动误触
+ * @param titleColor 标题色，默认随主题；仅危险操作行给红
  * @param titleSuffix 紧跟标题的小标记（如状态点 + 短词），不额外占行
  * @param trailing 右侧内容：[IjiSettingSwitch] / [IjiSettingValue] / 空
  */
@@ -82,6 +127,7 @@ fun IjiSettingsRow(
     title: String,
     subtitle: String? = null,
     onClick: (() -> Unit)? = null,
+    titleColor: Color = Color.Unspecified,
     titleSuffix: (@Composable () -> Unit)? = null,
     trailing: @Composable RowScope.() -> Unit = {},
 ) {
@@ -97,7 +143,14 @@ fun IjiSettingsRow(
     ) {
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
+                // 行标题对齐 Nexio 设置行口径（17sp Medium）：bodyLarge 档本身只有 16sp/400，
+                // 直接用会偏细，故在行组件统一收口，调用点不再逐个覆盖
+                Text(
+                    title,
+                    style = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp, fontWeight = FontWeight.Medium),
+                    color = titleColor,
+                    maxLines = 1,
+                )
                 if (titleSuffix != null) {
                     Spacer(Modifier.width(8.dp))
                     titleSuffix()
@@ -105,27 +158,37 @@ fun IjiSettingsRow(
             }
             if (subtitle != null) {
                 Spacer(Modifier.height(2.dp))
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                // 摘要对齐 Nexio 设置行 14sp 口径：bodySmall 档是 13sp，偏小一档
+                Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
             }
         }
         trailing()
     }
 }
 
-/** 开关行尾：只在用户主动拨动时生效（整行不响应点击） */
+/** 开关行尾：勾选态取全局开关颜色（偏好设置可切换），只在用户主动拨动时生效（整行不响应点击） */
 @Composable
 fun IjiSettingSwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
-    Switch(checked = checked, onCheckedChange = onCheckedChange)
+    Switch(checked = checked, onCheckedChange = onCheckedChange, colors = ijiSwitchColors())
 }
 
-/** 取值行尾：当前值 + 箭头（纯展示，点击由整行承担）；[text] 为空时只留箭头 */
+/**
+ * 全局开关色（Miuix Switch）：勾选态轨道取 [LocalSwitchAccent]（偏好设置「开关颜色」），
+ * 未勾选 / 禁用态沿用 Miuix 默认灰。全 App 的 Miuix 开关统一走这里，别再各自传 colors。
+ */
 @Composable
-fun IjiSettingValue(text: String? = null, chevron: Boolean = true) {
+fun ijiSwitchColors(): MiuixSwitchColors =
+    MiuixSwitchDefaults.switchColors(checkedTrackColor = LocalSwitchAccent.current)
+
+/** 取值行尾：当前值 + 箭头（纯展示，点击由整行承担）；[text] 为空时只留箭头；
+ *  [valueColor] 只在状态需要表色时给（如 Shizuku「已就绪」绿字，Nexio 样张口径），默认次级灰 */
+@Composable
+fun IjiSettingValue(text: String? = null, chevron: Boolean = true, valueColor: Color = Color.Unspecified) {
     if (text != null) {
         Text(
             text = text,
             style = MaterialTheme.typography.bodyMedium,
-            color = TextSecondary,
+            color = valueColor.takeOrElse { TextSecondary },
             modifier = Modifier.padding(start = 12.dp),
         )
     }

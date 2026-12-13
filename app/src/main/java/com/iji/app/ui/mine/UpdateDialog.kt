@@ -1,16 +1,12 @@
 package com.iji.app.ui.mine
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -33,7 +29,6 @@ import com.iji.app.update.UpdateChecker
 import com.iji.app.update.UpdateFlow
 import com.iji.app.update.UpdateInstaller
 import com.iji.app.update.UpdateState
-import java.util.Locale
 
 /**
  * 「检查更新」弹窗：A（启动自动检查）与 B（关于页手动点「检查更新」）共用这一个视图。
@@ -45,7 +40,7 @@ import java.util.Locale
  * - 发现新版本**不会自动下载**，必须点「立即下载」。
  *
  * 更新源固定在 [UpdateChecker.DEFAULT_FEED]，界面不提供自定义源；
- * 「自动检查更新 / 更新提醒」两个开关在偏好设置页，不在本弹窗。
+ * 「自动检查更新 / 更新提醒」两个开关在「检查更新」子页（Routes.UPDATE），不在本弹窗。
  * 弹窗挂在 AppRoot 的 Miuix Scaffold 子树内（IjiDialog 的宿主约束），由 [UpdateFlow.show] 控制显隐。
  */
 @Composable
@@ -88,9 +83,9 @@ fun UpdateDialog() {
                 is UpdateState.Available -> ReleaseBody(s.info)
 
                 is UpdateState.Downloading -> {
-                    ProgressBar(if (s.total > 0) s.progressOf() else 0f)
+                    UpdateProgressBar(if (s.total > 0) s.progressOf() else 0f)
                     Spacer(Modifier.height(6.dp))
-                    StatusLine(
+                    UpdateStatusLine(
                         buildString {
                             append("下载中 ")
                             if (s.total > 0) append("${(s.received * 100 / s.total).toInt()}%") else append("…")
@@ -124,9 +119,9 @@ fun UpdateDialog() {
                 }
 
                 is UpdateState.Installing -> {
-                    ProgressBar(0f)
+                    UpdateProgressBar(0f)
                     Spacer(Modifier.height(8.dp))
-                    StatusLine("正在安装应用，请稍候…")
+                    UpdateStatusLine("正在安装应用，请稍候…")
                 }
             }
         }
@@ -223,48 +218,15 @@ private fun summaryOf(state: UpdateState, appVersion: String): String? = when (s
 private fun versionLine(appVersion: String, info: UpdateChecker.UpdateInfo): String =
     "当前版本 $appVersion → 最新版本 ${info.version}${info.sizeSuffix}"
 
-private fun UpdateState.Downloading.progressOf(): Float =
-    if (total > 0) (received.toFloat() / total).coerceIn(0f, 1f) else 0f
-
-@Composable
-private fun StatusLine(text: String) {
-    Text(text, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-}
-
 /** 更新日志正文；版本号与大小已上移到副标题，正文只留日志 */
 @Composable
 private fun ReleaseBody(info: UpdateChecker.UpdateInfo) {
     if (info.notes.isNotBlank()) {
         Text(
-            info.notes.take(NOTES_MAX_CHARS) +
-                if (info.notes.length > NOTES_MAX_CHARS) "\n…" else "",
+            info.notes.take(UPDATE_NOTES_MAX_CHARS) +
+                if (info.notes.length > UPDATE_NOTES_MAX_CHARS) "\n…" else "",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurface,
-        )
-    }
-}
-
-/** 副标题里的大小后缀（如「 · 12.3 MB」）；接口没给大小时为空串 */
-private val UpdateChecker.UpdateInfo.sizeSuffix: String
-    get() = sizeBytes?.let { " · ${formatSize(it)}" } ?: ""
-
-/** 细进度条：不引 M3 的 LinearProgressIndicator，避免版本差异带来的 API 变动 */
-@Composable
-private fun ProgressBar(progress: Float) {
-    val p = progress.coerceIn(0f, 1f)
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(6.dp)
-            .clip(CircleShape)
-            .background(MiuixPrimary.copy(alpha = 0.15f)),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth(p)
-                .fillMaxHeight()
-                .clip(CircleShape)
-                .background(MiuixPrimary),
         )
     }
 }
@@ -296,14 +258,3 @@ private fun ActionRow(
         )
     }
 }
-
-/** 字节数转可读大小（1 位小数，B/KB/MB）；固定 Locale.US，避免某些区域把小数点写成逗号 */
-private fun formatSize(bytes: Long): String = when {
-    bytes <= 0L -> "未知大小"
-    bytes < 1024L -> "$bytes B"
-    bytes < 1024L * 1024L -> String.format(Locale.US, "%.1f KB", bytes / 1024.0)
-    else -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
-}
-
-/** 更新日志最多展示这么多字符（远端可能返回整篇日志） */
-private const val NOTES_MAX_CHARS = 400

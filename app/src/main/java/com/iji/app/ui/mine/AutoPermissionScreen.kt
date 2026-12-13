@@ -42,6 +42,7 @@ import com.iji.app.ui.components.IjiSettingsRow
 import com.iji.app.ui.components.IjiSettingsSection
 import com.iji.app.ui.components.LocalSnackbarController
 import com.iji.app.ui.components.ijiTopBarContentPadding
+import com.iji.app.ui.components.ijiPageBottomPadding
 import com.iji.app.ui.theme.LocalDimens
 import com.iji.app.ui.theme.Radius
 import com.iji.app.ui.theme.TextSecondary
@@ -70,7 +71,8 @@ fun AutoPermissionScreen(
     var refreshKey by remember { mutableIntStateOf(0) }
     var items by remember { mutableStateOf(detectPermissions(context)) }
     var a11yAlert by remember { mutableStateOf(AutoBookkeepingPrefs.a11yAlertEnabled(context)) }
-    var showMiuiPowerDialog by remember { mutableStateOf(false) }
+    var showBatteryConfirm by remember { mutableStateOf(false) }
+    var pendingBatteryConfirm by remember { mutableStateOf(false) }
     val canSelfHeal = remember(refreshKey) { runCatching { A11ySelfHeal.canWrite(context) }.getOrDefault(false) }
     // 自动守护跟随「总闸 + 全自动」：这里只读状态，开关不单独提供，避免两处口径
     val keepAliveArmed = remember(refreshKey) { runCatching { AutoKeepAlive.isArmed(context) }.getOrDefault(false) }
@@ -81,6 +83,11 @@ fun AutoPermissionScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 items = detectPermissions(context)
+                // 确认弹窗等从系统授权框回来再弹：跳转是异步的，立即弹会跟系统框叠在一起
+                if (pendingBatteryConfirm) {
+                    pendingBatteryConfirm = false
+                    showBatteryConfirm = true
+                }
                 refreshKey++
             }
         }
@@ -118,8 +125,8 @@ fun AutoPermissionScreen(
                 }
             },
         )
-        // 真的到得了省电策略页才追问；回落到应用详情页时没有可确认的档位
-        if (item.key == KEY_MIUI_POWER && jumped) showMiuiPowerDialog = true
+        // 记下待确认，等从系统授权框回来（ON_RESUME）再弹，避免跟系统框同屏叠加
+        if (item.key == KEY_BATTERY && jumped) pendingBatteryConfirm = true
     }
 
     val byKey = items.associateBy { it.key }
@@ -135,7 +142,7 @@ fun AutoPermissionScreen(
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = LocalDimens.current.screenPadding)
-                .padding(top = ijiTopBarContentPadding(), bottom = 32.dp),
+                .padding(top = ijiTopBarContentPadding(), bottom = ijiPageBottomPadding(32.dp)),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             PermissionSummaryCard(
@@ -219,8 +226,8 @@ fun AutoPermissionScreen(
                     .padding(horizontal = 4.dp, vertical = 2.dp),
             ) {
                 Text(
-                    "自启动与省电策略（HyperOS）在部分机型上无法准确读取，需要进入" +
-                        "系统设置手动确认；它们和通知、悬浮窗一样，不会代替上方的必需权限。",
+                    "自启动在部分机型上无法准确读取，需要进入系统设置手动确认；" +
+                        "它和通知、悬浮窗一样，不会代替上方的必需权限。",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary,
                     lineHeight = 18.sp,
@@ -229,15 +236,14 @@ fun AutoPermissionScreen(
         }
     }
 
-    MiuiPowerConfirmDialog(
-        show = showMiuiPowerDialog,
+    BatteryOptConfirmDialog(
+        show = showBatteryConfirm,
         onConfirm = {
-            showMiuiPowerDialog = false
-            AutoBookkeepingPrefs.setMiuiPowerConfirmed(context, true)
+            showBatteryConfirm = false
             items = detectPermissions(context)
             refreshKey++
         },
-        onDismiss = { showMiuiPowerDialog = false },
+        onDismiss = { showBatteryConfirm = false },
     )
 }
 

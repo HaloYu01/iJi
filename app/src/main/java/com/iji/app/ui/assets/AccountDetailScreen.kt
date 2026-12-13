@@ -201,7 +201,7 @@ fun AccountDetailScreen(
                 Text(
                     account?.name ?: "账户",
                     style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Medium,
                 )
             }
             // 占位槽：下拉面板的定位锚 + 点击源（popup 层的收起态玻璃钮在收起后即卸载，
@@ -272,7 +272,7 @@ fun AccountDetailScreen(
                         Text(
                             formatMoney(account.balanceCents),
                             style = MaterialTheme.typography.displaySmall,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.onSurface,
                         )
                         Spacer(Modifier.height(8.dp))
@@ -298,7 +298,7 @@ fun AccountDetailScreen(
                         .fillMaxWidth()
                         .ijiButtonFocusRing(shape = ContinuousRoundedRectangle(ButtonDefaults.CornerRadius)),
                 ) {
-                    Text("＋ 新增一笔交易", fontWeight = FontWeight.SemiBold)
+                    Text("＋ 新增一笔交易", fontWeight = FontWeight.Medium)
                 }
             }
 
@@ -341,7 +341,7 @@ fun AccountDetailScreen(
                 Text(
                     if (transactionsReady) "最近交易（${accountTxs.size}）" else "最近交易",
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Medium,
                 )
             }
             if (!transactionsReady) {
@@ -369,7 +369,7 @@ fun AccountDetailScreen(
                             Text(
                                 text = formatDay(date),
                                 style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold,
+                                fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                             )

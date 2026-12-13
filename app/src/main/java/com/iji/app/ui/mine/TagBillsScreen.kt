@@ -29,6 +29,7 @@ import com.iji.app.data.model.TransactionType
 import com.iji.app.ui.components.TransactionRow
 import com.iji.app.ui.components.formatMoney
 import com.iji.app.ui.components.ijiTopBarContentPadding
+import com.iji.app.ui.components.ijiPageBottomPadding
 import com.iji.app.ui.theme.ExpenseAmount
 import com.iji.app.ui.theme.IncomeGreen
 import com.iji.app.ui.theme.LocalDimens
@@ -58,8 +59,9 @@ fun TagBillsScreen(
     val rows by remember(tag) { app.transactionsByTag(tag) }
         .collectAsStateWithLifecycle(initialValue = emptyList())
 
-    val expenseCents = rows.filter { it.type == TransactionType.EXPENSE }.sumOf { it.amountCents }
-    val incomeCents = rows.filter { it.type == TransactionType.INCOME }.sumOf { it.amountCents }
+    // 金额口径与统计页一致：剔除「不计入收支」；笔数仍是列表条数
+    val expenseCents = rows.filter { it.type == TransactionType.EXPENSE && !it.excludeFromStats }.sumOf { it.amountCents }
+    val incomeCents = rows.filter { it.type == TransactionType.INCOME && !it.excludeFromStats }.sumOf { it.amountCents }
 
     MineSubPage(title = if (tag.isBlank()) "标签账单" else "#$tag", onBack = onBack) {
         LazyColumn(
@@ -68,7 +70,7 @@ fun TagBillsScreen(
                 start = LocalDimens.current.screenPadding,
                 end = LocalDimens.current.screenPadding,
                 top = ijiTopBarContentPadding(),
-                bottom = 32.dp,
+                bottom = ijiPageBottomPadding(32.dp),
             ),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -142,7 +144,7 @@ private fun TagSummaryCard(
                 Text(
                     "共 $billCount 笔账单",
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.Medium,
                     modifier = Modifier.weight(1f),
                 )
                 Text(
@@ -157,7 +159,7 @@ private fun TagSummaryCard(
                     Text(
                         formatMoney(expenseCents),
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.Medium,
                         color = ExpenseAmount,
                     )
                 }
@@ -166,7 +168,7 @@ private fun TagSummaryCard(
                     Text(
                         formatMoney(incomeCents),
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.Medium,
                         color = IncomeGreen,
                     )
                 }

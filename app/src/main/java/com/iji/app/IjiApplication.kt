@@ -10,7 +10,6 @@ import com.iji.app.data.repository.LedgerSelection
 import com.iji.app.data.repository.SettingsRepository
 import com.iji.app.reminder.ReminderScheduler
 import com.iji.app.ui.PerfState
-import com.iji.app.ui.mine.CrashLogger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -21,6 +20,17 @@ class IjiApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // 诊断日志：普通事件只在用户手动录制时落盘；崩溃捕获要早于其余初始化
+        com.iji.app.diag.AppDiag.init(this)
+        com.iji.app.diag.AppDiag.installCrashHandler()
+        com.iji.app.diag.AppDiag.log(
+            "应用启动 v" + (runCatching {
+                packageManager.getPackageInfo(packageName, 0).versionName
+            }.getOrNull() ?: "?"),
+        )
+        // 公平运行内存机制（金标联盟 TRIM/KILL 广播）：纯新增监听，不改既有保活链路；
+        // 注册是轻量同步调用，须早于可能被查杀的后台阶段
+        com.iji.app.memory.FairMemoryReceiver.register(this)
         // 偏好设置必须先整体预热：下面的 PerfState / HapticsState / FontScaleState
         // 会在 onCreate 里同步读取，未预热时每个键都要 runBlocking 读一次 DataStore。
         // 这里一次读完（含 SharedPreferences 迁移），之后所有 getter 只查内存。
@@ -52,17 +62,13 @@ class IjiApplication : Application() {
                 .onFailure { android.util.Log.w("IjiApplication", "预算巡检排期失败", it) }
             runCatching { ReminderScheduler.reschedule(this@IjiApplication) }
                 .onFailure { android.util.Log.w("IjiApplication", "记账提醒排期失败", it) }
+            // 周期记账的后台检查（09:05）：规则到期只精确到天，闹钟每次进程起来都重排
+            runCatching { com.iji.app.recurring.RecurringAlarm.schedule(this@IjiApplication) }
+                .onFailure { android.util.Log.w("IjiApplication", "周期记账检查排期失败", it) }
             // 全自动记账的自动守护：每次进程起来都自检一次（含被系统拉起的情况），
             // 顺带确保周期巡检还在排期里
             runCatching { com.iji.app.autorecord.AutoKeepAlive.onAppStart(this@IjiApplication) }
                 .onFailure { android.util.Log.w("IjiApplication", "自动记账守护初始化失败", it) }
-        }
-
-        // 设置崩溃日志捕获
-        val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
-        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
-            CrashLogger.saveCrashLog(this, throwable)
-            defaultHandler?.uncaughtException(thread, throwable)
         }
     }
 }

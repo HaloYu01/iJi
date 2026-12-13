@@ -2,6 +2,9 @@ package com.iji.app.update
 
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -10,9 +13,9 @@ import java.io.InterruptedIOException
 import java.util.concurrent.TimeUnit
 
 /**
- * 检查更新（真实联网，源为作者的 Gitee Release 仓库接口 [DEFAULT_FEED]）。
+ * 检查更新（真实联网，双源并发：GitHub 与 Gitee 的 Release latest 接口，见 [feeds]）。
  *
- * 原生协议是 Gitee API v5 的 latest release：
+ * 两家的 Releases 接口同构（Gitee API v5 与 GitHub API 字段一致）：
  * ```
  * {"tag_name":"v1.2.0","body":"更新日志","assets":[{"name":"…apk","size":…,"browser_download_url":"…"}]}
  * ```
@@ -20,23 +23,34 @@ import java.util.concurrent.TimeUnit
  *   避免 `1.10.0` 被字符串比较判成比 `1.9.9` 旧。不要拿 versionCode 直接比，
  *   因为远端只给 versionName，安装前才用 versionCode 校验待装包。
  * - 下载地址从 `assets` 附件里挑 `.apk`（Release 可能附带校验文件等），是不透明直链：
- *   Gitee Release 附件的 302 由 OkHttp 自动跟随，后续换 R2 / 任意 CDN 都不需要改客户端。
- *
- * 请求整体 4 秒兜底（callTimeout），失败提示统一带 [FAILURE_HINT] 前缀，
- * 同时在第二行给出具体原因（超时 / HTTP 码 / 解析问题），不弹无依据的结论。
+ *   两源附件都会 302 到自家 CDN，由 OkHttp 自动跟随，后续换 R2 / 任意 CDN 都不需要改客户端。
+ * - 双源并发请求（单源 4 秒 callTimeout，整体耗时约等于最慢一路；启动检查一天一次 + 手动点击，
+ *   远低于 GitHub 未鉴权接口 60 次/小时的限频），结论由 [merge] 合成：任一源给出可用版本
+ *   就采用**版本号更新的那个**（一边先发版、另一边同步慢也不会漏报），一成一败用成功的一路，
+ *   两个都失败才报错并合并各自原因。
  */
 object UpdateChecker {
 
-    /** 内置更新源（Gitee Release 仓库的 latest 接口）；换源只需改这一个常量，界面不提供覆盖入口 */
-    const val DEFAULT_FEED = "https://gitee.com/api/v5/repos/HaloYu01/iJi-release/releases/latest"
+    /** 内置更新源（latest release 接口）；换源 / 增删源只需改这两个常量与 [feeds]，界面不提供覆盖入口 */
+    const val GITHUB_FEED = "https://api.github.com/repos/HaloYu01/iJi/releases/latest"
+    const val GITEE_FEED = "https://gitee.com/api/v5/repos/HaloYu01/iJi-release/releases/latest"
 
     /** 网络/接口异常时给用户的统一兜底提示 */
     const val FAILURE_HINT = "检查更新失败，请稍后重试"
 
+    /** 单个更新源：[label] 用于失败原因前缀，[url] 为 latest release 接口 */
+    internal data class Feed(val label: String, val url: String)
+
+    /** 双源顺序即并列时的优先序：两源版本号相同时取前者 */
+    internal val feeds = listOf(
+        Feed("GitHub", GITHUB_FEED),
+        Feed("Gitee", GITEE_FEED),
+    )
+
     data class UpdateInfo(
         /** 远端版本号，x.x.x（已去掉可选的 v 前缀） */
         val version: String,
-        /** 更新日志原文（Gitee Release 的 body 字段） */
+        /** 更新日志原文（Release 的 body 字段） */
         val notes: String,
         /** 安装包直链，不透明：任何 CDN / Release 附件地址都能直接用 */
         val downloadUrl: String,
@@ -61,11 +75,43 @@ object UpdateChecker {
         data class Failed(val reason: String) : CheckResult
     }
 
+    /** 双源并发查询并合成结论；两个源同时问，整体耗时约等于最慢一路 */
     suspend fun check(currentVersion: String): CheckResult = withContext(Dispatchers.IO) {
+        val results = coroutineScope {
+            feeds.map { feed -> async { fetch(feed, currentVersion) } }.awaitAll()
+        }
+        merge(feeds.zip(results))
+    }
+
+    /**
+     * 合成双源结论（纯函数，可脱离 Android 单测）：
+     * 任一源有可用版本 → 取版本号最大的（同版本取靠前的源）；无可用版本但任一源确认已最新 →
+     * 已最新（可达的那一路就是权威结论，失败的一路多半是限频 / 网络抖动）；
+     * 两个都失败才报错，逐源列出原因，统一带 [FAILURE_HINT] 前缀。
+     */
+    internal fun merge(results: List<Pair<Feed, CheckResult>>): CheckResult {
+        val available = results.mapNotNull { (_, r) -> r as? CheckResult.Available }
+        if (available.isNotEmpty()) {
+            // reduce 只在 next 更新时换人：版本并列保序，不因源顺序抖动
+            return available.reduce { best, next ->
+                if (isNewer(next.info.version, best.info.version)) next else best
+            }
+        }
+        if (results.any { it.second == CheckResult.UpToDate }) return CheckResult.UpToDate
+        val reasons = results.joinToString("\n") { (feed, r) ->
+            "${feed.label}：${(r as CheckResult.Failed).reason}"
+        }
+        return CheckResult.Failed("$FAILURE_HINT\n$reasons")
+    }
+
+    /** 查一个源：HTTP 成功走解析，网络异常翻成人话；失败只带具体原因，兜底文案由 [merge] 统一加 */
+    private suspend fun fetch(feed: Feed, currentVersion: String): CheckResult {
         val result = runCatching {
             client.newCall(
                 Request.Builder()
-                    .url(DEFAULT_FEED)
+                    .url(feed.url)
+                    // GitHub API 对无 User-Agent 的请求回 403；OkHttp 有默认值，显式标明应用身份更稳
+                    .header("User-Agent", USER_AGENT)
                     .header("Accept", "application/json")
                     .build(),
             ).execute().use { resp ->
@@ -76,20 +122,17 @@ object UpdateChecker {
                 }
             }
         }.getOrElse { t ->
-            Log.w(TAG, "检查更新失败", t)
+            Log.w(TAG, "检查更新失败（${feed.label}）", t)
             CheckResult.Failed(
                 if (t is InterruptedIOException) "请求超时（4 秒）" else (t.message ?: t.javaClass.simpleName),
             )
         }
-        // 统一兜底文案 + 具体原因：既满足「失败提示」，也保留排障线索
-        when (result) {
-            is CheckResult.Failed -> CheckResult.Failed("$FAILURE_HINT\n${result.reason}")
-            else -> result
-        }
+        return result
     }
 
     /** 把 HTTP 状态码翻译成可照着处理的原因 */
     internal fun httpFailureReason(code: Int): String = when (code) {
+        403 -> "更新源拒绝请求（HTTP 403，多为触发限频）"
         404 -> "更新源不存在（HTTP 404）"
         429 -> "更新服务请求过于频繁（HTTP 429）"
         in 500..599 -> "更新服务暂时不可用（HTTP $code）"
@@ -97,8 +140,8 @@ object UpdateChecker {
     }
 
     /**
-     * 解析更新源返回（纯函数，可脱离 Android 单测）：Gitee Releases 协议（tag_name / assets）。
-     * 非 x.x.x 版本号、缺下载地址都如实报错。
+     * 解析更新源返回（纯函数，可脱离 Android 单测）：GitHub / Gitee 通用的 Releases 协议
+     * （tag_name / assets）。非 x.x.x 版本号、缺下载地址都如实报错。
      */
     fun parseFeed(json: String, currentVersion: String): CheckResult {
         val obj = runCatching { JSONObject(json.trim()) }.getOrNull()
@@ -141,7 +184,7 @@ object UpdateChecker {
                 downloadUrl = downloadUrl,
                 fileName = fileName,
                 sizeBytes = sizeBytes.takeIf { it > 0L },
-                // Gitee 接口不提供哈希，安装前校验按无哈希路径走（versionCode 校验不受影响）
+                // 两源接口都不提供哈希，安装前校验按无哈希路径走（versionCode 校验不受影响）
                 sha256 = null,
             ),
         )
@@ -182,4 +225,5 @@ object UpdateChecker {
     }
 
     private const val TAG = "UpdateChecker"
+    private const val USER_AGENT = "iJi-UpdateChecker"
 }

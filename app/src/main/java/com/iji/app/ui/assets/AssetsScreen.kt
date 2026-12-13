@@ -6,6 +6,7 @@ import androidx.compose.runtime.derivedStateOf
 import com.iji.app.ui.components.IjiSegmentedRow
 import com.iji.app.ui.components.IjiTopBar
 import com.iji.app.ui.components.ijiTopBarContentPadding
+import com.iji.app.ui.components.ijiPageBottomPadding
 import com.iji.app.ui.components.ijiTopBarRecordHeight
 import com.iji.app.ui.components.topbar.LiquidTopBarButton
 import com.iji.app.ui.components.topbar.topBarContentInset
@@ -92,13 +93,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.iji.app.MainViewModel
 import com.iji.app.data.model.Account
 import com.iji.app.data.model.AccountType
 import com.iji.app.data.model.TransactionType
+import com.iji.app.data.model.netCents
 import java.time.LocalDate
 import com.iji.app.ui.components.AccountIconImage
 import com.iji.app.ui.components.formatMoney
@@ -116,6 +120,7 @@ import com.iji.app.ui.theme.IjiTheme
 import com.iji.app.ui.theme.TextSecondary
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Close
+import top.yukonga.miuix.kmp.icon.extended.Send
 import top.yukonga.miuix.kmp.icon.extended.Add
 import com.iji.app.ui.util.sharedMainViewModel
 
@@ -130,6 +135,8 @@ fun AssetsScreen(
     onNavigateAccount: (Long) -> Unit = {},
     onNavigateEditAccount: (Long) -> Unit = {},
     onNavigateBorrowLend: (BorrowDirection) -> Unit = {},
+    /** 应收 / 垫付：借贷卡下方的整行入口卡片，进核销页 */
+    onNavigateReimburse: () -> Unit = {},
     /** 新建后需要定位并高亮的账户 id（由添加页通过 savedStateHandle 回传） */
     highlightAccountId: Long? = null,
     /** 高亮消费完毕（清掉回传值，避免下次进页面又滚一次） */
@@ -168,6 +175,10 @@ fun AssetsScreen(
     }
     // 借入 / 借出：口径见 computeBorrowLend（按分类树归集，跳过不计入统计的账单）
     val borrowLend = remember(transactions) { computeBorrowLend(transactions) }
+    // 报销：待核销金额，与报销核销页「待收回」同口径（待处理 + 待确认的净额，借入 / 借出行归借贷页不计入）
+    val reimbursePendingCents = remember(transactions) {
+        transactions.filter { it.reimburseState.isOpen && !it.isBorrowOrder }.sumOf { it.netCents }
+    }
     // 筛选用 rememberSaveable：进账户详情再返回、或旋转屏幕后不该把用户的选择清掉
     var filter by rememberSaveable { mutableStateOf(AccountFilter.ALL) }
 
@@ -303,9 +314,9 @@ fun AssetsScreen(
                 .topBarContentInset(scrollBehavior)
                 .nestedScroll(scrollBehavior.nestedScrollConnection)
                 .then(if (listScrolled) Modifier.layerBackdrop(topBarBackdrop, recordKey = Unit, mustRecord = topBarMustRecord, recordHeight = ijiTopBarRecordHeight()) else Modifier),
-            // bottom 要让出底栏（96dp）+ 一点富余：滚到底时最后一个账户不能被底栏压住
+            // bottom 要让出导航栏 inset + 底栏（96dp）+ 一点富余：滚到底时最后一个账户不能被底栏压住
             // （新建的账户就排在最后，创建后要能完整看到）
-            contentPadding = PaddingValues(top = ijiTopBarContentPadding(), bottom = 120.dp),
+            contentPadding = PaddingValues(top = ijiTopBarContentPadding(), bottom = ijiPageBottomPadding(120.dp)),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
         // ── 资产总览卡：净资产 + 总资产 / 总负债 / 本月净额（借入借出见下方两张卡） ──
@@ -330,7 +341,7 @@ fun AssetsScreen(
                     // 首帧用占位符，别让 ¥0.00 冒充「净资产为零」
                     if (accountsReady) formatMoney(netAssets) else "—",
                     style = MaterialTheme.typography.displaySmall,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.Medium,
                     color = if (netAssets < 0) AppleRed else MaterialTheme.colorScheme.onSurface,
                 )
                 Spacer(Modifier.height(16.dp))
@@ -359,7 +370,8 @@ fun AssetsScreen(
 
         }
 
-        // ── 总借入 / 总借出 ──
+        // ── 借入 / 借出 + 报销 ──
+        // 三卡一行等权；卡为纵向排布（文字在上、金额在下），垫付与借贷同属「人欠我 / 我欠人」的钱
         item(key = "borrow-lend") {
             Row(
                 modifier = Modifier
@@ -368,7 +380,7 @@ fun AssetsScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 BorrowLendCard(
-                    label = "总借入",
+                    label = "借入",
                     pointsDown = true,
                     badgeColor = BorrowBadgeColor,
                     cents = borrowLend.borrowedCents,
@@ -376,11 +388,16 @@ fun AssetsScreen(
                     modifier = Modifier.weight(1f),
                 )
                 BorrowLendCard(
-                    label = "总借出",
+                    label = "借出",
                     pointsDown = false,
                     badgeColor = LendBadgeColor,
                     cents = borrowLend.lentCents,
                     onClick = { onNavigateBorrowLend(BorrowDirection.LEND) },
+                    modifier = Modifier.weight(1f),
+                )
+                ReimburseCard(
+                    pendingCents = reimbursePendingCents,
+                    onClick = onNavigateReimburse,
                     modifier = Modifier.weight(1f),
                 )
             }
@@ -393,7 +410,7 @@ fun AssetsScreen(
                 if (accountsReady) "资金账户（${filteredAccounts.size}）" else "资金账户",
                 modifier = Modifier.padding(horizontal = LocalDimens.current.screenPadding),
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Medium,
             )
         }
 
@@ -436,7 +453,7 @@ fun AssetsScreen(
                     Text(
                         "没有匹配的账户",
                         style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Medium,
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
@@ -446,11 +463,22 @@ fun AssetsScreen(
                         textAlign = TextAlign.Center,
                     )
                     Spacer(Modifier.height(12.dp))
-                    IjiTextAction(
-                        text = "看全部账户",
-                        onClick = { filter = AccountFilter.ALL },
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
+                    // 与 AI 配置页「测试连接」同款主色浅底胶囊（CircleShape + 14% 染底 + 主色字，无边框）
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(MiuixPrimary.copy(alpha = 0.14f))
+                            .clickable { filter = AccountFilter.ALL }
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            "看全部账户",
+                            color = MiuixPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
                 }
             }
         }
@@ -612,7 +640,10 @@ fun AssetsScreen(
 private val BorrowBadgeColor = Color(0xFF8494A4)
 private val LendBadgeColor = Color(0xFF6DB99C)
 
-/** 借入 / 借出：左圆角色块图标 + 右侧「标签 / 金额」两行，两卡等权并排 */
+/** 应收 / 垫付徽章色：取 MiuixPrimary（0xFF2177E8）降饱和一档，与借贷两色同一明度家族 */
+private val ReimburseBadgeColor = Color(0xFF6C96D8)
+
+/** 借入 / 借出：小圆角色块图标 + 标签一行，金额独占一行——三卡并排时压低高度、不挤压金额 */
 @Composable
 private fun BorrowLendCard(
     label: String,
@@ -622,46 +653,108 @@ private fun BorrowLendCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Row(
+    Column(
         modifier = modifier
             .clip(RoundedCornerShape(Radius.sheet))
             .background(MaterialTheme.colorScheme.surface)
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
-        Box(
-            modifier = Modifier
-                .size(40.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(badgeColor),
-            contentAlignment = Alignment.Center,
-        ) {
-            SolidArrow(
-                pointsDown = pointsDown,
-                tint = Color.White,
-                modifier = Modifier.size(18.dp),
-            )
-        }
-        Spacer(Modifier.width(12.dp))
-        Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(24.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(badgeColor),
+                contentAlignment = Alignment.Center,
+            ) {
+                SolidArrow(
+                    pointsDown = pointsDown,
+                    tint = Color.White,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+            Spacer(Modifier.width(7.dp))
             Text(
                 label,
                 style = MaterialTheme.typography.bodySmall,
                 color = TextSecondary,
                 maxLines = 1,
             )
-            Spacer(Modifier.height(2.dp))
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            formatMoney(cents),
+            fontSize = amountFontSize(cents),
+            fontWeight = FontWeight.Medium,
+            // 0 元走中性灰：没有记录时别用主文字色强调一个空数字
+            color = if (cents == 0L) TextSecondary else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/**
+ * 金额字符数越多字号越小：三卡等权并排后每卡约 1/3 宽，宁可阶梯缩字也不让金额截断。
+ * 阈值按「¥ + 千分位 + 两位小数」的字符数划定：¥10 万内 16sp，百万级 14sp，千万级 12sp；
+ * 负数（超退）按绝对值取档，负号只多占一位，落在同一档。
+ */
+private fun amountFontSize(cents: Long): TextUnit = when (kotlin.math.abs(cents)) {
+    in 0 until 100_000_00L -> 16.sp      // < ¥10 万
+    in 100_000_00L until 1_000_000_00L -> 14.sp  // ¥10 万 ~ ¥999 万
+    else -> 12.sp                        // ≥ ¥1000 万
+}
+
+/**
+ * 报销（应收 / 垫付）：与借入 / 借出同款纵向入口卡；金额给待收回净额，0 元走中性灰。
+ * 标签用「报销」与首页胶囊、记一笔面板同一叫法。
+ */
+@Composable
+private fun ReimburseCard(
+    pendingCents: Long,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(Radius.sheet))
+            .background(MaterialTheme.colorScheme.surface)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(24.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(ReimburseBadgeColor),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    MiuixIcons.Send,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+            Spacer(Modifier.width(7.dp))
             Text(
-                formatMoney(cents),
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                // 0 元走中性灰：没有记录时别用主文字色强调一个空数字
-                color = if (cents == 0L) TextSecondary else MaterialTheme.colorScheme.onSurface,
+                "报销",
+                style = MaterialTheme.typography.bodySmall,
+                color = TextSecondary,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
         }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            formatMoney(pendingCents),
+            fontSize = amountFontSize(pendingCents),
+            fontWeight = FontWeight.Medium,
+            color = if (pendingCents == 0L) TextSecondary else MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -717,7 +810,7 @@ internal fun MetricCell(
         Text(
             if (ready) formatMoney(cents) else "—",
             style = MaterialTheme.typography.bodyLarge,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Medium,
             color = if (cents < 0) AppleRed else MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -920,7 +1013,7 @@ private fun AccountRow(
             Text(
                 formatMoney(account.balanceCents),
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Medium,
                 color = if (account.balanceCents < 0) AppleRed else MaterialTheme.colorScheme.onSurface,
             )
             // 本月收支净额：不进详情也能判断这张卡这个月是"花得多"还是"进得多"
@@ -1100,7 +1193,7 @@ private fun HiddenAccountRow(
         Text(
             formatMoney(account.balanceCents),
             style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Medium,
             color = if (account.balanceCents < 0) AppleRed else MaterialTheme.colorScheme.onSurface,
         )
         Spacer(Modifier.width(8.dp))
@@ -1108,7 +1201,6 @@ private fun HiddenAccountRow(
             text = "显示",
             onClick = onShow,
             compact = true,
-            style = MaterialTheme.typography.bodyMedium,
         )
         Spacer(Modifier.width(6.dp))
         IjiInlineIconAction(MiuixIcons.Close, "删除", onClick = onDelete)
@@ -1163,7 +1255,7 @@ private fun AccountGroupHeader(
         Text(
             type.label,
             style = MaterialTheme.typography.bodySmall,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Medium,
             color = TextSecondary,
         )
         Spacer(Modifier.width(6.dp))
@@ -1280,7 +1372,7 @@ private fun AccountsEmptyCard(
         Text(
             if (allHidden) "账户都已隐藏" else "还没有账户",
             style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Medium,
         )
         Spacer(Modifier.height(6.dp))
         Text(
@@ -1297,7 +1389,7 @@ private fun AccountsEmptyCard(
         Button(onClick = if (allHidden) onManageHidden else onAddAccount) {
             Text(
                 if (allHidden) "管理已隐藏账户" else "添加第一个账户",
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Medium,
             )
         }
     }

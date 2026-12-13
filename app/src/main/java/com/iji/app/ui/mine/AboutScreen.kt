@@ -1,24 +1,28 @@
 package com.iji.app.ui.mine
 
-import com.iji.app.update.UpdateFlow
-import com.iji.app.ui.components.IjiTextAction
 import com.iji.app.ui.components.LocalSnackbarController
 import com.iji.app.ui.components.glyphBadgeStyle
-import top.yukonga.miuix.kmp.basic.SnackbarDuration
+import com.iji.app.ui.components.ijiTopBarSafeTopPadding
+import com.iji.app.ui.components.ijiTopBarRecordHeight
+import com.iji.app.ui.components.IjiTopBarBlurBandHeight
+import com.iji.app.ui.components.topbar.BlurTopBar
+import com.iji.app.ui.components.topbar.LiquidTopBarButton
+import com.iji.app.ui.effects.glass.BackdropRecordGate
+import com.iji.app.ui.PerfState
 import com.iji.app.ui.theme.LocalDimens
 import com.iji.app.ui.theme.AppleRed
 import com.iji.app.ui.theme.Radius
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.os.Build
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
@@ -27,29 +31,40 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.isActive
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.DpOffset
+import top.yukonga.miuix.kmp.blur.BlendColorEntry
+import top.yukonga.miuix.kmp.blur.BlurBlendMode
+import top.yukonga.miuix.kmp.blur.BlurDefaults
+import top.yukonga.miuix.kmp.blur.textureBlur
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop as rememberCardBackdrop
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.backdrops.layerBackdrop
+import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
@@ -57,38 +72,26 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.createBitmap
-import com.iji.app.ui.components.topbar.topBarContentInset
-import com.iji.app.ui.components.topbar.rememberTopBarScrollBehavior
+import com.iji.app.ui.effects.asMiuixBlurBackdrop
 import com.iji.app.ui.effects.background.GlowBackground
-import com.iji.app.ui.components.IjiTopBarHeight
-import com.iji.app.ui.components.IjiTopBar
-import com.iji.app.ui.components.ijiTopBarContentPadding
-import com.iji.app.ui.components.ijiTopBarSafeTopPadding
-import com.iji.app.ui.components.RowLeadingIcon
-import com.iji.app.ui.theme.AppleGreen
-import com.iji.app.ui.theme.AppleIndigo
-import com.iji.app.ui.theme.AppleOrange
-import com.iji.app.ui.theme.ApplePurple
+import com.iji.app.ui.effects.background.glowEffectDraw
+import com.iji.app.ui.components.ijiPageBottomPadding
 import com.iji.app.ui.theme.MiuixPrimary
 import com.iji.app.ui.theme.TextSecondary
+import com.iji.app.ui.util.isAppDarkTheme
 
-import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.ChevronBackward
 import top.yukonga.miuix.kmp.icon.extended.ChevronForward
 import top.yukonga.miuix.kmp.icon.extended.Email
 import top.yukonga.miuix.kmp.icon.extended.File
 import top.yukonga.miuix.kmp.icon.extended.Lock
-import top.yukonga.miuix.kmp.icon.extended.Notes
-import top.yukonga.miuix.kmp.icon.extended.Update
-import java.io.PrintWriter
-import java.io.StringWriter
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
-/** 顶部头部（图标/名称/版本）与背景光效的淡出滚动距离（px） */
-private const val HEADER_FADE_DISTANCE = 300f
+/** 顶部留白高度（图标/名称/版本区域），NexioSchedule 关于页同值 */
+private val LogoSpacerHeight = 340.dp
+
+/** 页脚固定槽高：用于计算版权中心滚到屏幕中部所需的尾部空间 */
+private val FooterHeight = 64.dp
 
 /**
  * 内容区最大宽度：手机上可用宽度更小，自动等于全宽；
@@ -96,194 +99,27 @@ private const val HEADER_FADE_DISTANCE = 300f
  */
 private val CONTENT_MAX_WIDTH = 720.dp
 
-/** 崩溃日志管理 */
-object CrashLogger {
-    private const val PREFS_NAME = "crash_logs"
-    private const val KEY_LOGS = "logs"
-
-    fun saveCrashLog(context: android.content.Context, throwable: Throwable) {
-        val prefs = context.getSharedPreferences(PREFS_NAME, android.content.Context.MODE_PRIVATE)
-        val existingLogs = prefs.getString(KEY_LOGS, "") ?: ""
-
-        val date = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date())
-        val sw = StringWriter()
-        throwable.printStackTrace(PrintWriter(sw))
-        val newLog = "=== $date ===\n$sw\n\n"
-
-        // 只保留最近10条
-        val logs = (existingLogs + newLog).split("\n\n").filter { it.isNotBlank() }.takeLast(10).joinToString("\n\n")
-        prefs.edit().putString(KEY_LOGS, logs).apply()
-    }
-
-    fun getCrashLogs(context: android.content.Context): String {
-        val prefs = context.getSharedPreferences(PREFS_NAME, android.content.Context.MODE_PRIVATE)
-        return prefs.getString(KEY_LOGS, "") ?: ""
-    }
-
-    fun clearCrashLogs(context: android.content.Context) {
-        context.getSharedPreferences(PREFS_NAME, android.content.Context.MODE_PRIVATE).edit().remove(KEY_LOGS).apply()
-    }
-}
-
-/** 崩溃日志查看页 */
-@Composable
-fun CrashLogScreen(
-    onBack: () -> Unit,
-) {
-    val context = LocalContext.current
-    val snackbar = LocalSnackbarController.current
-    val logs = remember { CrashLogger.getCrashLogs(context) }
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
-    ) {
-        // 顶部栏（沉浸式：避开状态栏与刘海，高度与主页面一致）
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = ijiTopBarSafeTopPadding())
-                .height(IjiTopBarHeight)
-                .padding(horizontal = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .clickable { onBack() },
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    MiuixIcons.ChevronBackward,
-                    contentDescription = "返回",
-                    tint = MaterialTheme.colorScheme.onBackground,
-                    modifier = Modifier.size(24.dp),
-                )
-            }
-            Box(
-                modifier = Modifier.weight(1f),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    "崩溃日志",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
-            // 清除按钮
-            IjiTextAction(
-                text = "清除",
-                onClick = {
-                    CrashLogger.clearCrashLogs(context)
-                    onBack()
-                },
-                compact = true,
-                style = MaterialTheme.typography.bodyMedium,
-            )
-        }
-
-        Spacer(Modifier.height(16.dp))
-
-        // 日志内容
-        if (logs.isBlank()) {
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text("暂无崩溃日志", color = TextSecondary)
-            }
-        } else {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = LocalDimens.current.screenPadding),
-            ) {
-                // 统计信息
-                top.yukonga.miuix.kmp.basic.Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    cornerRadius = Radius.xxl,
-                    colors = top.yukonga.miuix.kmp.basic.CardDefaults.defaultColors(MaterialTheme.colorScheme.surface),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                    ) {
-                        val crashCount = logs.split(Regex("(?=== 崩溃时间:)")).filter { it.isNotBlank() }.size
-                        Text("共记录 $crashCount 次崩溃", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
-                    }
-                }
-
-                Spacer(Modifier.height(16.dp))
-
-                // 日志列表
-                LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    val logList = logs.split(Regex("(?=== 崩溃时间:)")).filter { it.isNotBlank() }
-                    items(logList.size) { index ->
-                        val log = logList[index]
-                        top.yukonga.miuix.kmp.basic.Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            cornerRadius = Radius.xl,
-                            colors = top.yukonga.miuix.kmp.basic.CardDefaults.defaultColors(MaterialTheme.colorScheme.surface),
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(12.dp),
-                            ) {
-                                Text(
-                                    log.take(200) + if (log.length > 200) "..." else "",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 /**
- * 关于应用页。
+ * 「关于应用」页面（NexioSchedule AboutScreen 结构移植）。
  *
- * 页面结构：
- * 顶部应用图标 + 名称 + 版本（滚动时淡出缩小），下方依次为
- * 「功能入口 / 更新日志（可展开最近 3 条）/ 特别致谢（可展开）/ 崩溃日志 / 页脚」分组卡片。
- *
- * 顶栏沿用本应用统一的折叠式 [IjiTopBar]（AGSL 渐进模糊 + 大标题收起），返回按钮由 startAction 提供。
+ * 页面结构：340dp 占位 + 图标/名称/版本错峰淡出（0.35/0.20/0.05），
+ * 下方依次为「支持与信息 / 特别致谢（默认展开）/ 页脚」分组卡片。
+ * 光晕背景铺满整屏（含状态栏），随占位滚动淡出；卡片纹理模糊采样光晕（降低动态效果退回实色）。
+ * 顶栏无大标题：常显返回钮（10dp 阈值起玻璃），滚动过半居中小标题浮现。
  */
 @Composable
 fun AboutScreen(
     onBack: () -> Unit,
-    onNavigateCrashLog: () -> Unit = {},
-    onNavigateChangelog: () -> Unit = {},
+    onNavigateGuide: () -> Unit = {},
     onNavigateLicense: () -> Unit = {},
     onNavigatePrivacy: () -> Unit = {},
+    onNavigateDiag: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val uriHandler = LocalUriHandler.current
     val snackbar = LocalSnackbarController.current
 
-    val scrollBehavior = rememberTopBarScrollBehavior()
     val listState = rememberLazyListState()
-
-    // 文件创建器（导出日志）
-    val createFileLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("text/plain")
-    ) { uri ->
-        uri?.let {
-            try {
-                val logs = CrashLogger.getCrashLogs(context)
-                context.contentResolver.openOutputStream(it)?.use { stream ->
-                    stream.write(logs.toByteArray())
-                }
-            } catch (e: Exception) {
-                snackbar.show("导出失败：${e.message}", duration = SnackbarDuration.Long)
-            }
-        }
-    }
 
     // 应用信息（包名取真实图标与版本号，取不到时回退首字母）
     val packageInfo = remember {
@@ -301,128 +137,202 @@ fun AboutScreen(
     val appVersion = remember { currentVersionInfo(context).versionName }
     val appIcon = remember { appIconBitmap(context) }
 
-    // 头部（图标 / 名称 / 版本）与背景光效随滚动淡出缩小。
-    //
-    // 关键：必须用 firstVisibleItemIndex > 0 兜底。若只按 firstVisibleItemScrollOffset 计算，
-    // 滚过第一条后 index 递增而 offset 归零，进度会回落到 0 → 光晕在滑动过程中反复闪现
-    // （表现为「滑动/点击时背后光晕意外闪现」）。越过首条后进度恒为 1，光晕保持隐藏。
-    val headerProgress by remember {
+    // 滚动进度：分母 = 340dp 占位（与 NexioSchedule 同源）。
+    // firstVisibleItemIndex > 0 兜底：越过占位后 offset 归零，进度恒 1，光晕不再闪现。
+    val logoSpacerHeightPx = with(LocalDensity.current) { LogoSpacerHeight.toPx() }
+    val scrollProgress by remember(listState, logoSpacerHeightPx) {
         derivedStateOf {
-            if (listState.firstVisibleItemIndex > 0) {
-                1f
-            } else {
-                (listState.firstVisibleItemScrollOffset.toFloat() / HEADER_FADE_DISTANCE).coerceIn(0f, 1f)
-            }
+            if (listState.firstVisibleItemIndex > 0) 1f
+            else (listState.firstVisibleItemScrollOffset.toFloat() / logoSpacerHeightPx)
+                .coerceIn(0f, 1f)
         }
     }
-    // 在组合期读取进度：进度变化 → 本组合重组 → 光效层 update() → invalidateDraw 重绘，
-    // 不依赖动画帧也能及时刷新 alpha（避免动画暂停时 alpha 滞后造成闪跳）
-    val haloAlpha = 1f - headerProgress
-
-    // 光晕可见时卡片留出一点透明度，让背景光效透出来，避免实色块把光晕切成生硬的边。
-    // 用两档而非随滚动连续插值：滚动中卡片颜色稳定，避免每帧重组整页卡片；
-    // 光晕几乎淡尽时再切回实色，此刻视觉上无跳变，正文对比度也恢复。
-    val cardColor = MaterialTheme.colorScheme.surface.copy(
-        alpha = if (haloAlpha > 0.02f) 0.76f else 1f,
+    val haloAlpha = 1f - scrollProgress
+    val smallTitleAlpha by animateFloatAsState(
+        targetValue = if (scrollProgress > 0.5f) 1f else 0f,
+        label = "aboutSmallTitle",
     )
+    // 按钮玻璃/阴影跟 10dp 阈值（全站口径），与背景淡出（340dp）解耦
+    val glassOn by remember {
+        derivedStateOf { listState.firstVisibleItemScrollOffset > 10 || listState.firstVisibleItemIndex > 0 }
+    }
+    val glassAlpha by animateFloatAsState(targetValue = if (glassOn) 1f else 0f, label = "aboutGlass")
 
-    Scaffold(
-        topBar = {
-            IjiTopBar(
-                // 设置子页面不要毛玻璃 → 纯色实底顶栏（见 IjiTopBar 的 backdrop 注释）
-                backdrop = null,
-                title = "关于应用",
-                largeTitle = "",
-                scrollBehavior = scrollBehavior,
-                startAction = { _, _ ->
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .clickable { onBack() },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            MiuixIcons.ChevronBackward,
-                            contentDescription = "返回",
-                            tint = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.size(22.dp),
-                        )
-                    }
-                },
+    val darkTheme = isAppDarkTheme()
+    // 纹理模糊混合色（NexioSchedule 关于页原值）：浅色 ColorBurn + LinearLight + Lab
+    val cardBlend = remember(darkTheme) {
+        if (darkTheme) {
+            listOf(
+                BlendColorEntry(Color(0x4DA9A9A9), BlurBlendMode.Luminosity),
+                BlendColorEntry(Color(0x1A9C9C9C), BlurBlendMode.PlusDarker),
             )
-        },
-    ) { _ ->
-        // 背景光效：铺在内容之下，随页面滚动淡出
-        GlowBackground(
-            dynamicBackground = true,
-            isFullSize = true,
+        } else {
+            listOf(
+                BlendColorEntry(Color(0x340034F9), BlurBlendMode.Overlay),
+                BlendColorEntry(Color(0xB3FFFFFF), BlurBlendMode.HardLight),
+            )
+        }
+    }
+    // 光晕背景采样层：卡片纹理模糊采它（背景层自己录，不采内容——与 Nexio 的
+    // BgEffectBackground + textureBlur 管线同构），降低动态效果时不挂
+    val glowBackdrop = if (Build.VERSION.SDK_INT >= 33 && !PerfState.reducedEffects) {
+        rememberCardBackdrop { drawContent() }
+    } else null
+    val glassCards = glowBackdrop != null
+    val cardColor = MaterialTheme.colorScheme.surface
+    val surface = MaterialTheme.colorScheme.background
+    val safeTop = ijiTopBarSafeTopPadding()
+
+    // 顶栏采样层：整页背景+内容入层（Nexio 的 liquidGlassBackdrop 同义），
+    // 模糊带与返回钮采它；记录闸门 + 停帧补录 tick 与 MineSubPage 同套。
+    val topBarBackdrop = rememberLayerBackdrop { drawRect(surface); drawContent() }
+    val recordGate = remember { BackdropRecordGate() }
+    val settleTick = remember { mutableIntStateOf(0) }
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.firstVisibleItemScrollOffset + listState.firstVisibleItemIndex }
+            .collectLatest {
+                withFrameNanos { }
+                settleTick.intValue++
+            }
+    }
+    // 顶栏玻璃出现后，光晕仍在流动：用帧 tick 驱动条带同步重录，
+    // 否则静息时顶栏停在旧光晕，和页面中部形成两种颜色及一条横向分界。
+    val glowFrameTick = remember { mutableIntStateOf(0) }
+    LaunchedEffect(glassAlpha > 0.001f && haloAlpha > 0f) {
+        if (glassAlpha <= 0.001f || haloAlpha <= 0f) return@LaunchedEffect
+        while (isActive) {
+            withFrameNanos { }
+            glowFrameTick.intValue++
+        }
+    }
+    val mustRecord = remember(recordGate) {
+        var lastValue = -1
+        var lastGlowFrame = -1
+        {
+            settleTick.intValue
+            val v = listState.firstVisibleItemScrollOffset + listState.firstVisibleItemIndex
+            val glowFrame = glowFrameTick.intValue
+            val changing = v != lastValue || glowFrame != lastGlowFrame
+            lastValue = v
+            lastGlowFrame = glowFrame
+            recordGate.shouldRecord(changing)
+        }
+    }
+
+    // 页面结构照 NexioSchedule AboutScreen 移植：
+    // 光晕（默认分布）+ 340dp 占位 + 图标/名称/版本错峰淡出 + 纹理模糊卡片；
+    // 顶栏无大标题，常显返回钮，滚动过半居中小标题浮现。
+    Box(modifier = Modifier.fillMaxSize()) {
+        // 采样层挂整页容器：背景 + 内容整体入层；顶栏留在容器外防自采样
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background),
-            alpha = { haloAlpha },
+                .layerBackdrop(
+                    topBarBackdrop,
+                    recordKey = Unit,
+                    mustRecord = mustRecord,
+                    recordHeight = ijiTopBarRecordHeight(),
+                ),
         ) {
-            // 宽屏（平板 / 桌面窗口）下限制阅读宽度并居中：
-            // 少了这一层，卡片会被拉到整个窗口宽，一行说明横跨上千 dp，极难阅读。
-            Box(
+            // 光晕铺满整屏（含状态栏），随滚动淡出；光点分布与 Nexio 原值一致（不上移）。
+            // hero（图标/名称/版本）作为 background 的 content 画在特效之上（Nexio 原结构），
+            // 采样层挂 bgModifier（只录光晕，不录 hero）供卡片纹理模糊。
+            GlowBackground(
+                dynamicBackground = true,
+                isFullSize = true,
                 modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.TopCenter,
+                bgModifier = if (glowBackdrop != null) {
+                    Modifier.layerBackdrop(glowBackdrop)
+                } else Modifier,
+                alpha = { haloAlpha },
             ) {
-                LazyColumn(
-                    state = listState,
+                Column(
                     modifier = Modifier
-                        .widthIn(max = CONTENT_MAX_WIDTH)
-                        .fillMaxSize()
-                        .topBarContentInset(scrollBehavior)
-                        .nestedScroll(scrollBehavior.nestedScrollConnection),
-                    contentPadding = PaddingValues(
-                        top = ijiTopBarContentPadding(),
-                        bottom = 32.dp,
-                    ),
-                    // 分组之间统一用主题卡间距：之前没有 verticalArrangement，卡片是紧贴的
-                    verticalArrangement = Arrangement.spacedBy(LocalDimens.current.cardGap),
+                        .fillMaxWidth()
+                        .padding(top = safeTop + 52.dp + 72.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    // ── 1. 身份区：图标 / 名称 / 版本号 ──
-                    item(key = "hero") {
-                        AboutHero(
-                            appIcon = appIcon,
-                            appName = appName,
-                            version = appVersion,
-                            progress = headerProgress,
-                        )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(100.dp)
+                            .graphicsLayer {
+                                val p = ((scrollProgress - 0.35f) / 0.15f).coerceIn(0f, 1f)
+                                alpha = 1f - p
+                                scaleX = 1f - p * 0.05f
+                                scaleY = 1f - p * 0.05f
+                            },
+                    ) {
+                        AboutAppIcon(appIcon, appName, 88.dp)
+                    }
+                    Text(
+                        modifier = Modifier
+                            .padding(top = 12.dp, bottom = 5.dp)
+                            .graphicsLayer {
+                                val p = ((scrollProgress - 0.20f) / 0.15f).coerceIn(0f, 1f)
+                                alpha = 1f - p
+                                scaleX = 1f - p * 0.05f
+                                scaleY = 1f - p * 0.05f
+                            },
+                        text = appName,
+                        fontSize = 35.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onBackground,
+                    )
+                    Text(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .graphicsLayer {
+                                val p = ((scrollProgress - 0.05f) / 0.15f).coerceIn(0f, 1f)
+                                alpha = 1f - p
+                                scaleX = 1f - p * 0.05f
+                                scaleY = 1f - p * 0.05f
+                            },
+                        text = "v$appVersion",
+                        fontSize = 14.sp,
+                        color = TextSecondary,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+                // 宽屏（平板 / 桌面窗口）下限制阅读宽度并居中：
+                // 少了这一层，卡片会被拉到整个窗口宽，一行说明横跨上千 dp，极难阅读。
+                BoxWithConstraints(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.TopCenter,
+                ) {
+                    // 收拢致谢后内容较短，固定的底部留白到不了 340dp 的淡出阈值。
+                    // 让版权中心最多滚到视口中部，同时保证短内容也有完整的 hero 淡出行程。
+                    val bottomPadding = (maxHeight / 2 - FooterHeight / 2)
+                        .coerceAtLeast(ijiPageBottomPadding(32.dp))
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .widthIn(max = CONTENT_MAX_WIDTH)
+                            .fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            // 与 Nexio 同源：负顶部 padding 让 340dp 占位盖住 hero 区，
+                            // 首卡恰好落在 hero 下方；滚动时占位上滑、hero 错峰淡出
+                            top = safeTop - 8.dp,
+                            bottom = bottomPadding,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(LocalDimens.current.cardGap),
+                    ) {
+                    // 占位：把首卡推到 hero 下方；滚动进度分母与占位高度同源
+                    item(key = "logoSpacer") {
+                        Spacer(modifier = Modifier.fillMaxWidth().height(LogoSpacerHeight))
                     }
 
-                    // ── 2. 更新：版本状态与检查动作放同一组 ──
-                    // 原来 5 行塞在一张「应用支持」里，把「看版本」和「看条款」两类事混在一起。
-                    item(key = "updates") {
-                        AboutSection(title = "版本与更新") {
-                            AboutCard(containerColor = cardColor) {
-                                AboutEntryRow(
-                                    icon = MiuixIcons.Notes,
-                                    accent = MiuixPrimary,
-                                    title = "更新日志",
-                                    // version 本身已带 v 前缀，直接拼会变成「vv1.0.0」
-                                    endText = changelogData.firstOrNull()?.version,
-                                    onClick = onNavigateChangelog,
-                                )
-                                AboutDivider()
-                                AboutEntryRow(
-                                    icon = MiuixIcons.Update,
-                                    accent = AppleIndigo,
-                                    title = "检查更新",
-                                    onClick = { UpdateFlow.openManual(context) },
-                                )
-                            }
-                        }
-                    }
-
-                    // ── 3. 支持与信息：反馈入口 + 条款类页面 ──
+                    // ── 2. 支持与信息：使用说明 + 反馈入口 + 条款类页面 ──
+                    // 「检查更新」入口已迁到设置页的「关于」组（改名「更新」），这里不再留导航行；
+                    // 「引导教程」自设置页「关于」组并入本卡（设置主页不再单列一行）。
                     item(key = "support") {
                         AboutSection(title = "支持与信息") {
-                            AboutCard(containerColor = cardColor) {
+                            AboutCard(containerColor = cardColor, glowBackdrop = glowBackdrop, blend = cardBlend) {
                                 AboutEntryRow(
-                                    icon = MiuixIcons.Email,
-                                    accent = AppleOrange,
+                                    title = "引导教程",
+                                    onClick = onNavigateGuide,
+                                )
+                                AboutEntryRow(
                                     title = "问题反馈",
                                     endText = "邮件",
                                     onClick = {
@@ -437,17 +347,15 @@ fun AboutScreen(
                                         }
                                     },
                                 )
-                                AboutDivider()
                                 AboutEntryRow(
-                                    icon = MiuixIcons.Lock,
-                                    accent = AppleGreen,
+                                    title = "诊断日志",
+                                    onClick = onNavigateDiag,
+                                )
+                                AboutEntryRow(
                                     title = "隐私政策",
                                     onClick = onNavigatePrivacy,
                                 )
-                                AboutDivider()
                                 AboutEntryRow(
-                                    icon = MiuixIcons.File,
-                                    accent = ApplePurple,
                                     title = "许可与授权",
                                     onClick = onNavigateLicense,
                                 )
@@ -455,11 +363,13 @@ fun AboutScreen(
                         }
                     }
 
-                    // ── 4. 特别致谢（折叠，收起时显示条目数）──
+                    // ── 3. 特别致谢（默认展开，可收起；收起时显示条目数）──
                     item(key = "thanks") {
-                        var expanded by remember { mutableStateOf(false) }
+                        var expanded by remember { mutableStateOf(true) }
                         AboutCollapsibleCard(
                             containerColor = cardColor,
+                            glowBackdrop = glowBackdrop,
+                            blend = cardBlend,
                             modifier = Modifier.padding(horizontal = LocalDimens.current.screenPadding),
                             title = "特别致谢",
                             endText = "${thanksData.size} 个项目",
@@ -481,78 +391,105 @@ fun AboutScreen(
                         }
                     }
 
-                    // ── 5. 运行诊断：崩溃日志（折叠；没有日志时不渲染按钮）──
-                    item(key = "crash") {
-                        var expanded by remember { mutableStateOf(false) }
-                        val logs = remember { CrashLogger.getCrashLogs(context) }
-                        AboutCollapsibleCard(
-                            containerColor = cardColor,
-                            modifier = Modifier.padding(horizontal = LocalDimens.current.screenPadding),
-                            title = "崩溃日志",
-                            endText = if (logs.isBlank()) "无记录" else "有记录",
-                            expanded = expanded,
-                            onToggle = { expanded = !expanded },
-                        ) {
-                            Text(
-                                text = if (logs.isBlank()) {
-                                    "暂无崩溃日志。发生异常时会记录在本机，可导出后发送给开发者。日志仅存本机，需你主动导出才会离开设备。"
-                                } else {
-                                    "已记录崩溃日志，可查看或导出后发送给开发者。日志仅存本机。"
-                                },
-                                fontSize = 13.sp,
-                                lineHeight = 19.sp,
-                                color = TextSecondary,
-                            )
-                            if (logs.isNotBlank()) {
-                                Spacer(Modifier.height(14.dp))
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                ) {
-                                    // 统一走全站的小字按钮 IjiTextAction：自绘的浅底胶囊
-                                    // 与其它页面的按钮观感不一致（描边、高度、字号都不同）
-                                    IjiTextAction(
-                                        text = "查看日志",
-                                        onClick = onNavigateCrashLog,
-                                        modifier = Modifier.weight(1f),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                    )
-                                    IjiTextAction(
-                                        text = "导出日志",
-                                        onClick = {
-                                            createFileLauncher.launch("iji_crash_logs_${System.currentTimeMillis()}.txt")
-                                        },
-                                        modifier = Modifier.weight(1f),
-                                        color = TextSecondary,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // ── 6. 页脚 ──
-                    // 一行灰字即可；作者名不给主色（同色但不可点，容易被误认成失效链接）。
+                    // ── 4. 页脚 ──
+                    // 固定槽高与 bottomPadding 配套：滚到底时文字中心停在视口中部。
                     item(key = "footer") {
-                        Text(
-                            text = "© 2026 $appName · 设计与开发 HaloYu",
-                            fontSize = 12.sp,
-                            color = TextSecondary,
-                            textAlign = TextAlign.Center,
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(
-                                    horizontal = LocalDimens.current.screenPadding,
-                                    vertical = 24.dp,
-                                ),
-                        )
+                                .height(FooterHeight)
+                                .padding(horizontal = LocalDimens.current.screenPadding),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "© 2026 $appName · HaloYu",
+                                fontSize = 13.sp,
+                                color = TextSecondary,
+                                textAlign = TextAlign.Center,
+                            )
+                        }
+                    }
                     }
                 }
             }
         }
+        AboutImmersiveTopBar(
+            title = "关于应用",
+            onBack = onBack,
+            backdrop = topBarBackdrop,
+            smallTitleAlpha = smallTitleAlpha,
+            glassAlpha = glassAlpha,
+            modifier = Modifier.align(Alignment.TopCenter),
+        )
     }
 
-    // 更新弹窗统一挂在 AppRoot（A/B 共用一个实例），本页只负责触发手动检查。
+    // 启动自动检查的更新弹窗统一挂在 AppRoot；手动检查入口是设置页「关于」组的「更新」行（Routes.UPDATE 子页）
+}
+
+/**
+ * 关于页专用顶栏（NexioSchedule AboutScreen 形态）。
+ *
+ * 与其他子页共用真实渐进模糊带（带高 = 安全区 + 120dp、底部渐隐、降低动态效果走渐变降级）；
+ * 无大标题——hero（图标/名称/版本）在内容里错峰淡出，滚动过半居中小标题浮现。
+ * 返回钮真实 backdrop 折射，玻璃/阴影跟 10dp 阈值（全站口径）。
+ */
+@Composable
+private fun AboutImmersiveTopBar(
+    title: String,
+    onBack: () -> Unit,
+    backdrop: Backdrop,
+    smallTitleAlpha: Float,
+    glassAlpha: Float,
+    modifier: Modifier = Modifier,
+) {
+    val safeTop = ijiTopBarSafeTopPadding()
+    Box(modifier = modifier.fillMaxWidth()) {
+        // 静息态不盖模糊层，顶部与页面直接显示同一张光晕；
+        // 上滑点亮返回钮玻璃时，模糊带同步淡入，避免带底形成横向分层线。
+        if (glassAlpha > 0.001f) {
+            BlurTopBar(
+                backdrop = backdrop,
+                modifier = Modifier.fillMaxWidth(),
+                height = safeTop + IjiTopBarBlurBandHeight,
+                blurAlpha = glassAlpha,
+                enabled = !PerfState.reducedEffects,
+            ) {}
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(safeTop + 52.dp)
+                .padding(
+                    top = safeTop,
+                    start = 8.dp,
+                    end = LocalDimens.current.screenPadding,
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            LiquidTopBarButton(
+                onClick = onBack,
+                icon = MiuixIcons.ChevronBackward,
+                contentDescription = "返回",
+                backdrop = backdrop,
+                backdropAlpha = glassAlpha,
+                shadowAlpha = glassAlpha,
+            )
+            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                Text(
+                    text = title,
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.graphicsLayer {
+                        alpha = smallTitleAlpha
+                        translationY = (1f - smallTitleAlpha) * 20f
+                    },
+                )
+            }
+            // 对称占位，保证小标题在整条栏上居中
+            Spacer(Modifier.size(44.dp))
+        }
+    }
 }
 
 /**
@@ -570,12 +507,29 @@ private fun AboutCollapsibleCard(
     expanded: Boolean,
     onToggle: () -> Unit,
     modifier: Modifier = Modifier,
+    glowBackdrop: com.kyant.backdrop.backdrops.LayerBackdrop? = null,
+    blend: List<BlendColorEntry> = emptyList(),
     content: @Composable ColumnScope.() -> Unit,
 ) {
     top.yukonga.miuix.kmp.basic.Card(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .then(
+                if (glowBackdrop != null) {
+                    Modifier.textureBlur(
+                        backdrop = glowBackdrop.asMiuixBlurBackdrop(),
+                        shape = RoundedCornerShape(Radius.xxl),
+                        blurRadius = 60f,
+                        colors = BlurDefaults.blurColors(blendColors = blend),
+                    )
+                } else Modifier,
+            ),
         cornerRadius = Radius.xxl,
-        colors = top.yukonga.miuix.kmp.basic.CardDefaults.defaultColors(containerColor),
+        colors = if (glowBackdrop != null) {
+            top.yukonga.miuix.kmp.basic.CardDefaults.defaultColors(Color.Transparent, Color.Transparent)
+        } else {
+            top.yukonga.miuix.kmp.basic.CardDefaults.defaultColors(containerColor)
+        },
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
@@ -638,17 +592,35 @@ private fun AboutCollapsibleCard(
     }
 }
 
-/** 关于页分组卡片（左右留白由 [AboutSection] 统一提供） */
+/** 关于页分组卡片（左右留白由 [AboutSection] 统一提供）。
+ *  [glowBackdrop] 非空时走 Nexio 的纹理模糊玻璃卡（采样光晕背景），空则实色卡片。 */
 @Composable
 private fun AboutCard(
     containerColor: Color,
     modifier: Modifier = Modifier,
+    glowBackdrop: com.kyant.backdrop.backdrops.LayerBackdrop? = null,
+    blend: List<BlendColorEntry> = emptyList(),
     content: @Composable ColumnScope.() -> Unit,
 ) {
     top.yukonga.miuix.kmp.basic.Card(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier
+            .fillMaxWidth()
+            .then(
+                if (glowBackdrop != null) {
+                    Modifier.textureBlur(
+                        backdrop = glowBackdrop.asMiuixBlurBackdrop(),
+                        shape = RoundedCornerShape(Radius.xxl),
+                        blurRadius = 60f,
+                        colors = BlurDefaults.blurColors(blendColors = blend),
+                    )
+                } else Modifier,
+            ),
         cornerRadius = Radius.xxl,
-        colors = top.yukonga.miuix.kmp.basic.CardDefaults.defaultColors(containerColor),
+        colors = if (glowBackdrop != null) {
+            top.yukonga.miuix.kmp.basic.CardDefaults.defaultColors(Color.Transparent, Color.Transparent)
+        } else {
+            top.yukonga.miuix.kmp.basic.CardDefaults.defaultColors(containerColor)
+        },
     ) {
         Column(modifier = Modifier.fillMaxWidth(), content = content)
     }
@@ -674,66 +646,6 @@ private fun AboutSection(
             insideMargin = PaddingValues(bottom = 10.dp),
         )
         content()
-    }
-}
-
-/**
- * 身份区：图标 + 名称 + 版本号。
- *
- * 宽屏（平板 / 桌面窗口）改为横向排布：竖排居中在宽屏上会留下大片空白，
- * 横向「图标 + 信息」更紧凑，也更像应用信息页而不是启动画面。
- * 滚动淡出沿用原行为（整体 alpha / 轻微缩放）。
- */
-@Composable
-private fun AboutHero(
-    appIcon: ImageBitmap?,
-    appName: String,
-    version: String,
-    progress: Float,
-) {
-    val screenPadding = LocalDimens.current.screenPadding
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxWidth()
-            .graphicsLayer {
-                alpha = 1f - progress
-                scaleX = 1f - progress * 0.04f
-                scaleY = 1f - progress * 0.04f
-            }
-            .padding(horizontal = screenPadding, vertical = 8.dp),
-    ) {
-        if (maxWidth >= 480.dp) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                AboutAppIcon(appIcon, appName, 84.dp)
-                Spacer(Modifier.width(18.dp))
-                Column {
-                    Text(
-                        text = appName,
-                        fontSize = 26.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    AboutVersionPill(version)
-                }
-            }
-        } else {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                AboutAppIcon(appIcon, appName, 88.dp)
-                Spacer(Modifier.height(14.dp))
-                Text(
-                    text = appName,
-                    fontSize = 28.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Spacer(Modifier.height(10.dp))
-                AboutVersionPill(version)
-            }
-        }
     }
 }
 
@@ -768,35 +680,15 @@ private fun AboutAppIcon(bitmap: ImageBitmap?, appName: String, size: Dp) {
     }
 }
 
-/** 版本号胶囊：品牌色浅底，比一行灰字更能表明「这是当前版本」 */
-@Composable
-private fun AboutVersionPill(version: String) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(Radius.pill))
-            .background(MiuixPrimary.copy(alpha = 0.1f))
-            .padding(horizontal = 12.dp, vertical = 5.dp),
-    ) {
-        Text(
-            text = if (version.isBlank()) "版本未知" else "v$version",
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
-            color = MiuixPrimary,
-        )
-    }
-}
-
 /**
- * 入口行：行首彩色图标方块 + 标题 + 可选右侧摘要 + 箭头。
+ * 入口行：标题 + 可选右侧摘要 + 箭头（**不带左图标**：关于页条目少且语义已由标题表达，
+ * 与偏好设置页同走纯文字行）。
  *
- * 规格对齐「我的」页的设置行：图标 28dp 淡色圆角方块（[RowLeadingIcon]）、
- * 标题 bodyLarge、箭头 20dp、左右 20/16dp。此前是 17sp 文字 + 16dp 箭头，
- * 与全站设置项不一个观感，且右侧摘要最多只有 13sp 灰字、缺省略处理。
+ * 字体对齐「我的」页/设置行口径：标题 17sp Medium（bodyLarge 档本身 16sp/400，需 copy 收口）、
+ * 摘要 14sp 灰字、箭头 20dp、左右 20/16dp。
  */
 @Composable
 private fun AboutEntryRow(
-    icon: ImageVector,
-    accent: Color,
     title: String,
     endText: String? = null,
     onClick: () -> Unit,
@@ -805,13 +697,13 @@ private fun AboutEntryRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(start = 20.dp, end = 16.dp, top = 14.dp, bottom = 14.dp),
+            // 上下 16dp 与「我的」页/偏好设置页同规格：组内不画分隔线，靠行高与留白分行
+            .padding(start = 20.dp, end = 16.dp, top = 16.dp, bottom = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        RowLeadingIcon(icon, accent)
         Text(
             text = title,
-            style = MaterialTheme.typography.bodyLarge,
+            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp, fontWeight = FontWeight.Medium),
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.weight(1f),
         )
@@ -839,27 +731,10 @@ private fun AboutEntryRow(
     }
 }
 
-/**
- * 组内分割线。
- *
- * 颜色从 onSurface 派生（8% α）：固定灰 [TextSecondary] 在深色主题里偏亮，
- * 分割线会抢正文；[startPadding] 用于让线从行内文字左边界开始（致谢列表传 0）。
- */
-@Composable
-private fun AboutDivider(startPadding: Dp = 20.dp) {
-    Spacer(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = startPadding)
-            .height(0.5.dp)
-            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
-    )
-}
-
-/** 裁掉 AdaptiveIcon 画布四周透明区域，避免关于页图标显得过小。 */
-/** 应用图标转位图（取不到时 null）。单语言应用，读一次即终值，故豁免配置态资源检查。 */
+/** 应用图标转位图（取不到时 null）。单语言应用，读一次即终值，故豁免配置态资源检查。
+ *  关于页身份区与「检查更新」子页的状态卡共用同一取图逻辑。 */
 @SuppressLint("LocalResourceConfiguration")
-private fun appIconBitmap(context: Context): ImageBitmap? {
+internal fun appIconBitmap(context: Context): ImageBitmap? {
     val drawable = try {
         context.packageManager.getApplicationIcon(context.packageName)
     } catch (_: Exception) {
@@ -876,6 +751,7 @@ private fun appIconBitmap(context: Context): ImageBitmap? {
     return cropBitmapToOpaque(bitmap).asImageBitmap()
 }
 
+/** 裁掉 AdaptiveIcon 画布四周透明区域，避免图标显得过小 */
 private fun cropBitmapToOpaque(source: Bitmap): Bitmap {
     val width = source.width
     val height = source.height
@@ -933,7 +809,7 @@ private fun ThanksItem(
         Text(
             text = item.name,
             fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Medium,
             // 有链接才用链接色：链接色 + 可点 = 链接；无链接保持正文色
             color = if (linked) ThanksLinkColor else MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.weight(1f),
@@ -941,7 +817,7 @@ private fun ThanksItem(
         if (item.author.isNotBlank()) {
             Text(
                 text = item.author,
-                fontSize = 11.5.sp,
+                fontSize = 11.sp,
                 color = TextSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

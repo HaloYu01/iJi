@@ -24,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.iji.app.ai.AiConfig
@@ -33,13 +34,15 @@ import com.iji.app.ui.components.IjiTextAction
 import com.iji.app.ui.components.LocalSnackbarController
 import com.iji.app.ui.components.ijiIconFocusRing
 import com.iji.app.ui.components.ijiTopBarContentPadding
+import com.iji.app.ui.components.ijiPageBottomPadding
+import com.iji.app.ui.components.topbar.LiquidTopBarButton
+import com.iji.app.ui.mine.LocalSubPageTopBarBackdrop
 import com.iji.app.ui.mine.MineSubPage
 import com.iji.app.ui.theme.IjiIconSize
 import com.iji.app.ui.theme.LocalDimens
 import com.iji.app.ui.theme.Radius
 import com.iji.app.ui.theme.TextSecondary
 import com.iji.app.ui.theme.minTouchTarget
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Ok
@@ -91,19 +94,17 @@ fun PromptEditScreen(kindKey: String, onBack: () -> Unit) {
     MineSubPage(
         title = kind.title,
         onBack = onBack,
-        endAction = {
-            IconButton(
+        endAction = { backdropAlpha, shadowAlpha ->
+            LiquidTopBarButton(
                 onClick = { save() },
+                icon = MiuixIcons.Ok,
+                contentDescription = "保存",
+                backdrop = LocalSubPageTopBarBackdrop.current,
+                backdropAlpha = backdropAlpha,
+                shadowAlpha = shadowAlpha,
                 enabled = dirty,
-                modifier = Modifier.minTouchTarget().ijiIconFocusRing(),
-            ) {
-                Icon(
-                    MiuixIcons.Ok,
-                    contentDescription = "保存",
-                    tint = if (dirty) MaterialTheme.colorScheme.onSurface else TextSecondary,
-                    modifier = Modifier.size(IjiIconSize.Action),
-                )
-            }
+                iconTint = if (dirty) Color.Unspecified else TextSecondary,
+            )
         },
     ) {
         Column(
@@ -111,7 +112,7 @@ fun PromptEditScreen(kindKey: String, onBack: () -> Unit) {
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = LocalDimens.current.screenPadding)
-                .padding(top = ijiTopBarContentPadding(), bottom = 24.dp),
+                .padding(top = ijiTopBarContentPadding(), bottom = ijiPageBottomPadding(24.dp)),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             IjiFormCard {

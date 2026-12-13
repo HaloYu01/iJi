@@ -28,6 +28,7 @@ import com.iji.app.ui.components.IjiSettingsDivider
 import com.iji.app.ui.components.IjiSettingsRow
 import com.iji.app.ui.components.IjiSettingsSection
 import com.iji.app.ui.components.ijiTopBarContentPadding
+import com.iji.app.ui.components.ijiPageBottomPadding
 import com.iji.app.ui.theme.LocalDimens
 import com.iji.app.ui.theme.Radius
 import com.iji.app.ui.theme.TextSecondary
@@ -65,14 +66,14 @@ fun AutoRecordHistoryScreen(onBack: () -> Unit) {
         endAction = if (entries.isEmpty()) {
             null
         } else {
-            { IjiDangerTextAction(text = "清空", compact = true, onClick = { showClear = true }) }
+            { _, _ -> IjiDangerTextAction(text = "清空", compact = true, onClick = { showClear = true }) }
         },
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(top = ijiTopBarContentPadding(), bottom = 32.dp)
+                .padding(top = ijiTopBarContentPadding(), bottom = ijiPageBottomPadding(32.dp))
                 .padding(horizontal = LocalDimens.current.screenPadding),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {

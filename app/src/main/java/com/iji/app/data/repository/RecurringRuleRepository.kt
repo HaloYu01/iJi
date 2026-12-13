@@ -61,7 +61,7 @@ class RecurringRuleRepository(private val dao: RecurringRuleDao?) {
     }
 
     private fun RecurringRule.toEntity() = RecurringRuleEntity(
-// 走 Ids：同一毫秒新增多条规则会拿到相同主键，而 RecurringRuleDao.insert
+        // 走 Ids：同一毫秒新增多条规则会拿到相同主键，而 RecurringRuleDao.insert
         // 是默认 ABORT 策略 → 直接抛 SQLiteConstraintException 崩溃
         id = if (id == 0L) Ids.next() else id,
         type = type.name,
@@ -69,6 +69,10 @@ class RecurringRuleRepository(private val dao: RecurringRuleDao?) {
         amountCents = amountCents,
         note = note,
         account = account,
+        toAccount = toAccount,
+        tags = tags.joinToString(","),
+        excludeFromStats = excludeFromStats,
+        excludeFromBudget = excludeFromBudget,
         freq = freq.name,
         nextRunDate = nextRunDate.toEpochDay(),
         enabled = enabled,
@@ -82,6 +86,10 @@ class RecurringRuleRepository(private val dao: RecurringRuleDao?) {
         amountCents = amountCents,
         note = note,
         account = account,
+        toAccount = toAccount,
+        tags = if (tags.isBlank()) emptyList() else tags.split(",").filter { it.isNotBlank() },
+        excludeFromStats = excludeFromStats,
+        excludeFromBudget = excludeFromBudget,
         freq = runCatching { RecurrenceFreq.valueOf(freq) }.getOrDefault(RecurrenceFreq.MONTHLY),
         nextRunDate = LocalDate.ofEpochDay(nextRunDate),
         enabled = enabled,

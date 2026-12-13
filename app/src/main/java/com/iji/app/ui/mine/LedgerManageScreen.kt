@@ -14,12 +14,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import com.iji.app.ui.components.ijiTopBarContentPadding
+import com.iji.app.ui.components.ijiPageBottomPadding
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -41,6 +43,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.iji.app.MainViewModel
 import com.iji.app.data.model.Currency
 import com.iji.app.ui.components.IjiDialog
+import com.iji.app.ui.components.IjiGlassBottomButton
+import com.iji.app.ui.components.glassBackdropRecord
+import com.iji.app.ui.components.rememberGlassBackdrop
 import com.iji.app.ui.components.IjiTextAction
 import com.iji.app.ui.components.LocalSnackbarController
 import com.iji.app.ui.components.WheelOptionDialog
@@ -90,110 +95,137 @@ fun LedgerManageScreen(
     var pickingMergeTarget by remember { mutableStateOf(false) }
 
     MineSubPage(title = "账本管理", onBack = onBack) {
-        LazyColumn(
-            modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(
-                start = LocalDimens.current.screenPadding,
-                end = LocalDimens.current.screenPadding,
-                // 顶部让位给浮层顶栏（安全区 + 52dp 折叠态）
-                top = ijiTopBarContentPadding(),
-                bottom = 32.dp,
-            ),
-            verticalArrangement = Arrangement.spacedBy(LocalDimens.current.cardGap),
+        // 主操作钉底悬浮（玻璃采样只录内容列，按钮在页面里随转场滑入滑出）：
+        // 底部不垫任何块，列表从按钮下穿过；
+        // 底部 contentPadding 留出按钮穿越高度，最后一条不会被按在按钮下面
+        val contentGlass = rememberGlassBackdrop()
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
         ) {
-            item { Spacer(Modifier.height(8.dp)) }
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .glassBackdropRecord(contentGlass),
+                contentPadding = PaddingValues(
+                    start = LocalDimens.current.screenPadding,
+                    end = LocalDimens.current.screenPadding,
+                    // 顶部让位给浮层顶栏（安全区 + 52dp 折叠态）
+                    top = ijiTopBarContentPadding(),
+                    bottom = ijiPageBottomPadding(96.dp),
+                ),
+                verticalArrangement = Arrangement.spacedBy(LocalDimens.current.cardGap),
+            ) {
+                item { Spacer(Modifier.height(8.dp)) }
 
-            items(viewModel.ledgers.toList(), key = { it }) { name ->
-                // 币种跟着实体走：改完立刻在行里看到新符号
-                val currency = Currency.of(viewModel.ledgerInfos.firstOrNull { it.name == name }?.currency)
-                Card {
-                    Column {
-                        // 信息区独占整行：不再和一排按钮挤在同一行里
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
+                items(viewModel.ledgers.toList(), key = { it }) { name ->
+                    // 币种跟着实体走：改完立刻在行里看到新符号
+                    val currency = Currency.of(viewModel.ledgerInfos.firstOrNull { it.name == name }?.currency)
+                    Card {
+                        Column {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
                                     Text(
                                         name,
                                         style = MaterialTheme.typography.bodyLarge,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
-                                    if (name == current) {
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("当前", style = MaterialTheme.typography.bodySmall, color = MiuixPrimary)
+                                    Text(
+                                        "${currency.symbol} ${currency.name}（${currency.code}）",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                if (name == current) {
+                                    Text(
+                                        "当前",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MiuixPrimary,
+                                    )
+                                } else {
+                                    val interactionSource = remember { MutableInteractionSource() }
+                                    val pressed by interactionSource.collectIsPressedAsState()
+                                    Text(
+                                        "设为当前",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Medium,
+                                        color = if (pressed) {
+                                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                        modifier = Modifier.clickable(
+                                            interactionSource = interactionSource,
+                                            indication = null,
+                                            onClick = {
+                                                viewModel.switchLedger(name)
+                                                snackbar.show("已切换到「$name」")
+                                            },
+                                        ),
+                                    )
+                                }
+                            }
+                            HorizontalDivider(
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f),
+                            )
+                            // 操作条：等宽分段 + 竖向发丝线，取代宽窄随字数变化的胶囊小按钮
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                LedgerActionCell(Modifier.weight(1f), "币种") { currencyTarget = name }
+                                LedgerActionDivider()
+                                LedgerActionCell(Modifier.weight(1f), "改名") {
+                                    renameInput = name
+                                    renaming = name
+                                }
+                                // 合并：有账单的账本删不掉，这里是它唯一的出路
+                                if (viewModel.ledgers.size > 1) {
+                                    LedgerActionDivider()
+                                    LedgerActionCell(Modifier.weight(1f), "合并") {
+                                        mergeTxCount = -1
+                                        mergeTarget = ""
+                                        merging = name
+                                        viewModel.ledgerTransactionCount(name) { mergeTxCount = it }
                                     }
                                 }
-                                Text(
-                                    "${currency.symbol} ${currency.name}（${currency.code}）",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = TextSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                        }
-                        HorizontalDivider(
-                            thickness = 0.5.dp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f),
-                        )
-                        // 操作条：等宽分段 + 竖向发丝线，取代宽窄随字数变化的胶囊小按钮
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            LedgerActionCell(Modifier.weight(1f), "币种") { currencyTarget = name }
-                            LedgerActionDivider()
-                            LedgerActionCell(Modifier.weight(1f), "改名") {
-                                renameInput = name
-                                renaming = name
-                            }
-                            // 合并：有账单的账本删不掉，这里是它唯一的出路
-                            if (viewModel.ledgers.size > 1) {
                                 LedgerActionDivider()
-                                LedgerActionCell(Modifier.weight(1f), "合并") {
-                                    mergeTxCount = -1
-                                    mergeTarget = ""
-                                    merging = name
-                                    viewModel.ledgerTransactionCount(name) { mergeTxCount = it }
+                                LedgerActionCell(Modifier.weight(1f), "删除", AppleRed) {
+                                    deleteTxCount = -1
+                                    deleting = name
+                                    // 打开确认弹窗时才查笔数：避免每行都跑一次查询
+                                    viewModel.ledgerTransactionCount(name) { deleteTxCount = it }
                                 }
-                            }
-                            LedgerActionDivider()
-                            LedgerActionCell(Modifier.weight(1f), "删除", AppleRed) {
-                                deleteTxCount = -1
-                                deleting = name
-                                // 打开确认弹窗时才查笔数：避免每行都跑一次查询
-                                viewModel.ledgerTransactionCount(name) { deleteTxCount = it }
                             }
                         }
                     }
                 }
             }
 
-            item {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 8.dp)
-                        .clip(androidx.compose.foundation.shape.RoundedCornerShape(Radius.xxl))
-                        .background(MiuixPrimary)
-                        .clickable {
-                            newName = ""
-                            // 默认沿用当前账本的币种：多数人新建账本并不是为了换币种
-                            newCurrency = Currency.of(
-                                viewModel.ledgerInfos.firstOrNull { it.name == current }?.currency,
-                            )
-                            creating = true
-                        }
-                        .padding(vertical = 14.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text("新建账本", color = androidx.compose.ui.graphics.Color.White, fontWeight = FontWeight.Medium)
-                }
-            }
-
-            item { Spacer(Modifier.height(24.dp)) }
+            IjiGlassBottomButton(
+                text = "新建账本",
+                onClick = {
+                    newName = ""
+                    // 默认沿用当前账本的币种：多数人新建账本并不是为了换币种
+                    newCurrency = Currency.of(
+                        viewModel.ledgerInfos.firstOrNull { it.name == current }?.currency,
+                    )
+                    creating = true
+                },
+                backdrop = contentGlass.backdrop,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = LocalDimens.current.screenPadding)
+                    .navigationBarsPadding()
+                    .padding(bottom = 10.dp),
+            )
         }
     }
 

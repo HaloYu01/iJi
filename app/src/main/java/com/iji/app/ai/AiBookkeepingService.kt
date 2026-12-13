@@ -4,6 +4,7 @@ import android.content.Context
 import com.iji.app.accessibility.PaymentNotificationParser
 import com.iji.app.data.db.DbProvider
 import com.iji.app.data.repository.CategoryCatalog
+import com.iji.app.diag.AppDiag
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -111,7 +112,14 @@ object AiBookkeepingService {
             })
             put("temperature", temperature)
         }
-        return postChat(AiConfig.resolvedUrl(context), apiKey, jsonBody)
+        // 只记请求成败与耗时，不落原文：内容可能含账单文本
+        val start = System.currentTimeMillis()
+        val content = postChat(AiConfig.resolvedUrl(context), apiKey, jsonBody)
+        val elapsed = System.currentTimeMillis() - start
+        AppDiag.log(
+            if (content != null) "AI 请求成功（${elapsed}ms）" else "AI 请求失败（${elapsed}ms）",
+        )
+        return content
     }
 
     /**
@@ -289,7 +297,7 @@ object AiBookkeepingService {
             keepCategory = AiConfig.isCategoryEnabled(context),
             source = SOURCE_CLOUD_VISION,
         ) ?: return@withContext null
-        enrich(bill, context)
+        enrich(bill, context, gateByParseMode = false)
     }
 
     // ── 二次映射：分类 / 账户对齐用户真实数据 ──
@@ -303,9 +311,11 @@ object AiBookkeepingService {
      * 让模型从真实列表里挑，直接命中。
      *
      * 只在「AI 识别」生效时执行；两个开关分别控制，任一关闭就跳过对应阶段。
+     * [gateByParseMode] 仅文本链路为 true（本地模式不联网）；图片链路本就不看文本开关。
      */
-    private suspend fun enrich(bill: BillResult, context: Context): BillResult {
-        if (!useAiFor(null, AiConfig.parseMode(context), AiConfig.aiReady(context))) return bill
+    private suspend fun enrich(bill: BillResult, context: Context, gateByParseMode: Boolean = true): BillResult {
+        if (!AiConfig.aiReady(context)) return bill
+        if (gateByParseMode && AiConfig.parseMode(context) != AiConfig.MODE_AI) return bill
         var out = bill
 
         if (AiConfig.isCategoryEnabled(context)) {

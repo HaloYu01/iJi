@@ -20,6 +20,7 @@ import com.iji.app.accessibility.CapturePreferences
 import com.iji.app.ui.components.IjiSettingsDropdownRow
 import com.iji.app.ui.components.IjiSettingsSection
 import com.iji.app.ui.components.ijiTopBarContentPadding
+import com.iji.app.ui.components.ijiPageBottomPadding
 import com.iji.app.ui.theme.LocalDimens
 import com.iji.app.ui.theme.TextSecondary
 
@@ -39,7 +40,7 @@ fun ScreenshotSettingsScreen(onBack: () -> Unit) {
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = LocalDimens.current.screenPadding)
-                .padding(top = ijiTopBarContentPadding(), bottom = 32.dp),
+                .padding(top = ijiTopBarContentPadding(), bottom = ijiPageBottomPadding(32.dp)),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             ScreenshotTriggerChips()

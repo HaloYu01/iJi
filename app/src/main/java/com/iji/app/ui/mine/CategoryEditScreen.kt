@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -68,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iji.app.data.model.Category
 import com.iji.app.data.model.TransactionType
+import com.iji.app.ai.LocalRuleStore
 import com.iji.app.data.repository.CategoryCatalog
 import com.iji.app.data.repository.CategoryDefaults
 import com.iji.app.data.repository.CategoryIconStore
@@ -75,15 +77,18 @@ import com.iji.app.data.repository.CategoryStore
 import com.iji.app.ui.components.CategoryIconImage
 import com.iji.app.ui.components.IjiDialog
 import com.iji.app.ui.components.IjiDialogActionButton
+import com.iji.app.ui.components.IjiGlassBottomButton
+import com.iji.app.ui.components.glassBackdropRecord
+import com.iji.app.ui.components.rememberGlassBackdrop
 import com.iji.app.ui.components.IjiFormCard
 import com.iji.app.ui.components.IjiFormDivider
 import com.iji.app.ui.components.IjiFormSectionTitle
 import com.iji.app.ui.components.IjiFormTextField
 import com.iji.app.ui.components.IjiInlineIconAction
-import com.iji.app.ui.components.IjiPrimaryButton
 import com.iji.app.ui.components.LocalSnackbarController
 import com.iji.app.ui.components.currentCategoryIconName
 import com.iji.app.ui.components.ijiTopBarContentPadding
+import com.iji.app.ui.components.ijiPageBottomPadding
 import com.iji.app.ui.components.listCategoryIconNames
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Edit
@@ -222,6 +227,8 @@ fun CategoryEditScreen(
                     snackbar.show("保存失败：已存在同名分类")
                     return
                 }
+                // 分类改名后识别规则自动跟随（内置 / 自建 / 自动记忆），不留旧名
+                if (current.name != newName) LocalRuleStore.renameCategory(context, current.name, newName)
             }
             CategoryIconStore.setById(context, current.id, selectedIcon)
         }
@@ -232,19 +239,25 @@ fun CategoryEditScreen(
     BackHandler(enabled = dirty && !showIconPicker && !showDiscardDialog) { showDiscardDialog = true }
 
     MineSubPage(title = if (isEdit) "编辑分类" else "添加分类", onBack = { requestBack() }) {
-        Column(
+        // 主操作钉底悬浮（玻璃采样只录内容列，按钮在页面里随转场滑入滑出）：底部不垫任何块，表单从按钮下穿过；
+        // 键盘弹出时整页让出 IME，按钮浮在键盘上而不是被挡住
+        Box(
             modifier = Modifier
-                .fillMaxSize()
-                // 键盘弹出时整列让出 IME：底部主按钮浮在键盘上，而不是被挡住
+                .weight(1f)
+                .fillMaxWidth()
                 .imePadding(),
         ) {
+            // 玻璃采样层：只录内容列（不含按钮），按钮在页面里随转场滑入滑出
+            val contentGlass = rememberGlassBackdrop()
             LazyColumn(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .glassBackdropRecord(contentGlass),
                 contentPadding = PaddingValues(
                     start = LocalDimens.current.screenPadding,
                     end = LocalDimens.current.screenPadding,
                     top = ijiTopBarContentPadding(),
-                    bottom = 8.dp,
+                    bottom = ijiPageBottomPadding(96.dp),
                 ),
                 verticalArrangement = Arrangement.spacedBy(LocalDimens.current.cardGap),
             ) {
@@ -280,17 +293,16 @@ fun CategoryEditScreen(
                 }
             }
 
-            // 底部主按钮：全页唯一保存入口
-            Column(modifier = Modifier.fillMaxWidth()) {
-                IjiFormDivider(startPadding = 0.dp)
-                IjiPrimaryButton(
-                    text = if (isEdit) "保存修改" else "创建分类",
-                    onClick = { save() },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = LocalDimens.current.screenPadding, vertical = 12.dp),
-                )
-            }
+            IjiGlassBottomButton(
+                text = if (isEdit) "保存修改" else "创建分类",
+                onClick = { save() },
+                backdrop = contentGlass.backdrop,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = LocalDimens.current.screenPadding)
+                    .navigationBarsPadding()
+                    .padding(bottom = 10.dp),
+            )
         }
     }
 
@@ -745,9 +757,9 @@ private fun IconCell(
             Text(
                 icon,
                 style = MaterialTheme.typography.bodySmall,
-                fontSize = 10.sp,
+                fontSize = 11.sp,
                 color = if (selected) MiuixPrimary else TextSecondary,
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,

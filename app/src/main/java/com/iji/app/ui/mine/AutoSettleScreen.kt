@@ -29,6 +29,7 @@ import com.iji.app.ui.components.IjiSettingsRow
 import com.iji.app.ui.components.IjiSettingsSection
 import com.iji.app.ui.components.LocalSnackbarController
 import com.iji.app.ui.components.ijiTopBarContentPadding
+import com.iji.app.ui.components.ijiPageBottomPadding
 import com.iji.app.ui.overlay.BillOverlay
 import com.iji.app.ui.theme.LocalDimens
 import com.iji.app.ui.theme.TextSecondary
@@ -49,7 +50,7 @@ private fun styleLabel(value: String) = when (value) {
 private fun styleDescription(value: String) = when (value) {
     CapturePreferences.OVERLAY_DETAILED -> "详细卡片：字段都能改"
     CapturePreferences.OVERLAY_COMPACT -> "简洁卡片：只读，可补备注"
-    else -> "不弹卡片，走超级岛提醒"
+    else -> "不弹卡片，走通知提醒（是否超级岛由「小米超级岛」总开关决定）"
 }
 
 /**
@@ -93,7 +94,7 @@ fun AutoSettleScreen(onBack: () -> Unit) {
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = LocalDimens.current.screenPadding)
-                .padding(top = ijiTopBarContentPadding(), bottom = 32.dp),
+                .padding(top = ijiTopBarContentPadding(), bottom = ijiPageBottomPadding(32.dp)),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(

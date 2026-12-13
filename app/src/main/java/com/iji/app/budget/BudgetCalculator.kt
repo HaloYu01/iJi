@@ -6,6 +6,7 @@ import com.iji.app.data.model.BudgetForecast
 import com.iji.app.data.model.BudgetPeriod
 import com.iji.app.data.model.BudgetPeriodType
 import com.iji.app.data.model.BudgetProgress
+import com.iji.app.data.model.MonthStart
 import com.iji.app.data.model.PaceStatus
 import com.iji.app.data.model.WeekStart
 import java.time.LocalDate
@@ -30,16 +31,25 @@ object BudgetCalculator {
         budget: Budget,
         at: LocalDate = LocalDate.now(),
         weekStartDay: Int = WeekStart.MONDAY,
+        monthStartDay: Int = MonthStart.DEFAULT,
     ): BudgetPeriod {
         val start: LocalDate
         val end: LocalDate
         val key: String
         when (budget.periodType) {
             BudgetPeriodType.MONTH -> {
-                val ym = YearMonth.from(at)
-                start = ym.atDay(1)
-                end = ym.atEndOfMonth()
-                key = "%04d-%02d".format(ym.year, ym.monthValue)
+                if (monthStartDay == MonthStart.DEFAULT) {
+                    val ym = YearMonth.from(at)
+                    start = ym.atDay(1)
+                    end = ym.atEndOfMonth()
+                    key = "%04d-%02d".format(ym.year, ym.monthValue)
+                } else {
+                    // 口径月没有年月号可用：key 取周期起点日，同一周期内天然稳定唯一（仿 WEEK 非周一路径）
+                    val ym = MonthStart.anchorOf(at, monthStartDay)
+                    start = MonthStart.startOf(ym, monthStartDay)
+                    end = MonthStart.endOf(ym, monthStartDay)
+                    key = "month:${start.toEpochDay()}"
+                }
             }
             BudgetPeriodType.WEEK -> {
                 if (weekStartDay == WeekStart.MONDAY) {
@@ -75,10 +85,16 @@ object BudgetCalculator {
     }
 
     /** 组装进度快照（spentCents 由 [com.iji.app.data.repository.BudgetRepository] 从库里聚合得到） */
-    fun of(budget: Budget, spentCents: Long, at: LocalDate = LocalDate.now()): BudgetProgress =
+    fun of(
+        budget: Budget,
+        spentCents: Long,
+        at: LocalDate = LocalDate.now(),
+        weekStartDay: Int = WeekStart.MONDAY,
+        monthStartDay: Int = MonthStart.DEFAULT,
+    ): BudgetProgress =
         BudgetProgress(
             budget = budget,
-            period = periodOf(budget, at),
+            period = periodOf(budget, at, weekStartDay, monthStartDay),
             spentCents = spentCents,
         )
 

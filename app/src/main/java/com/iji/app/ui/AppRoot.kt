@@ -1,16 +1,23 @@
 package com.iji.app.ui
 
 import com.iji.app.ui.mine.StartupUpdateCheck
+import com.iji.app.ui.mine.AnnouncementHost
 import com.iji.app.ui.mine.UpdateDialog
 import com.iji.app.ui.mine.privacyPolicyVersion
 import com.iji.app.autorecord.AutoRecordStore
 import com.iji.app.data.repository.SettingsRepository
-import com.iji.app.ui.components.exitApp
 
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.tween
 import android.annotation.SuppressLint
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -59,6 +66,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NamedNavArgument
 import androidx.navigation.NavBackStackEntry
+import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
@@ -81,6 +89,7 @@ import com.iji.app.ui.home.HomeScreen
 import com.iji.app.ui.mine.AvatarEditScreen
 import com.iji.app.ui.mine.MineScreen
 import com.iji.app.ui.mine.PasswordProtectScreen
+import com.iji.app.ui.mine.RoadmapScreen
 import com.iji.app.ui.mine.AutoBookkeepingScreen
 import com.iji.app.ui.mine.AutoPermissionScreen
 import com.iji.app.ui.mine.AutoRecordHistoryScreen
@@ -93,8 +102,8 @@ import com.iji.app.ui.mine.LedgerManageScreen
 import com.iji.app.ui.mine.RecurringManageScreen
 import com.iji.app.ui.mine.ReimburseManageScreen
 import com.iji.app.ui.mine.AboutScreen
+import com.iji.app.ui.mine.UpdateScreen
 import com.iji.app.ui.mine.DonationScreen
-import com.iji.app.ui.mine.CrashLogScreen
 import com.iji.app.ui.mine.ChangelogScreen
 import com.iji.app.ui.mine.GuideTutorialScreen
 import com.iji.app.ui.mine.LicenseScreen
@@ -102,6 +111,7 @@ import com.iji.app.ui.mine.PrivacyPolicyScreen
 import com.iji.app.ui.mine.BackupSettingsScreen
 import com.iji.app.ui.mine.BillImportScreen
 import com.iji.app.ui.mine.CloudBackupScreen
+import com.iji.app.ui.mine.DiagLogScreen
 import com.iji.app.ui.mine.CategoryManageScreen
 import com.iji.app.ui.mine.CategoryEditScreen
 import com.iji.app.data.model.TransactionType
@@ -167,6 +177,7 @@ object Routes {
     const val PROMPTS = "prompts"          // 提示词与规则（AI 提示词 + 本地识别规则）
     const val PROMPT_EDIT = "prompt_edit/{kind}"          // 单条提示词编辑（kind = AiPromptKind.key）
     const val LOCAL_RULE_EDIT = "local_rule_edit/{ruleId}" // 本地识别规则编辑（ruleId = new 表示新增）
+    const val BUILTIN_RULES = "builtin_rules"              // 内置识别规则列表（单独成页，条数多）
     const val NOTIFICATION_RULES = "notification_rules"  // 通知识别规则（过滤关键词 + 支持来源）
     
     const val SMART_CAPTURE = "smart_capture"            // 智能识别（一句话 / 小票 / 语音，手动触发）
@@ -181,7 +192,7 @@ object Routes {
     const val CATEGORY_BUDGET = "category_budget"  // 分类预算管理
     const val TEMPLATE_MANAGE = "template_manage"  // 记账模板管理
     const val TEMPLATE_EDIT = "template_edit/{templateId}"  // 记账模板编辑（templateId = new 表示新建）
-    const val REIMBURSE_MANAGE = "reimburse_manage"  // 应收 / 垫付
+    const val REIMBURSE_MANAGE = "reimburse_manage"  // 报销（应收 / 垫付核销）
     const val FONT_SIZE = "font_size"
     const val AUTO_BOOKKEEPING = "auto_bookkeeping"
     const val AUTO_PERMISSION = "auto_permission"  // 权限与运行保障（两种模式共用）
@@ -192,11 +203,12 @@ object Routes {
     const val SCREENSHOT_PERMISSION = "screenshot_permission"  // 识屏权限（截屏授权 / 通知 / 悬浮窗）
     const val PREFERENCES = "preferences"
     const val ABOUT = "about"
-    const val DONATION = "donation"           // 捐赠支出（赞赏码 + 手工公示）
-    const val CRASH_LOG = "crash_log"
+    const val DONATION = "donation"           // 赞赏开发者（赞赏码 + 手工公示）
     const val CHANGELOG = "changelog"        // 更新日志
+    const val UPDATE = "update"             // 更新（独立子页：状态 / 下载 / 安装 / 更新设置，入口在设置页「关于」组）
+    const val DEV_ROADMAP = "dev_roadmap"   // 排期与开发进度（内容由管理平台 roadmap 块下发，入口在更新页「相关」组）
     const val GUIDE_TUTORIAL = "guide_tutorial"  // 引导教程（App 使用说明文档）
-    const val ONBOARDING = "onboarding"                    // 首次启动的引导配置（同意隐私后）
+    const val ONBOARDING = "onboarding"                    // 首启引导：欢迎 → 协议与声明（同意隐私）→ 配置步骤 → 完成
     const val ONBOARDING_RECONFIGURE = "onboarding_reconfigure"  // 引导教程页底部「重新配置引导」
     const val LICENSE = "license"            // 开源许可
     const val PRIVACY = "privacy"            // 隐私政策
@@ -207,9 +219,11 @@ object Routes {
     const val BILL_IMPORT_PREVIEW = "bill_import_preview"  // 导入预览（CSV / 截图识别共用）
     const val IMPORT_HISTORY = "import_history"          // 导入记录与恢复
     const val LEDGER_MANAGE = "ledger_manage"
-    const val BACKUP_SETTINGS = "backup_settings"  // 数据与备份（原「备份与恢复」，已并入数据管理）
-    const val CLOUD_BACKUP = "cloud_backup"  // 网盘备份（WebDAV）：配置 / 上传 / 恢复 / 自动备份
+    const val BACKUP_SETTINGS = "backup_settings"  // 备份与同步（原「数据与备份」）
+    const val DIAG_LOG = "diag_log"  // 诊断日志（关于应用内：手动录制运行日志 + 自动崩溃记录）
+    const val CLOUD_BACKUP = "cloud_backup"  // WebDAV 云同步（配置 / 测试连接 / 立即恢复 / 自动备份）
     const val RECURRING_MANAGE = "recurring_manage"  // 周期账单（recurring_rules）
+    const val RECURRING_EDIT = "recurring_edit/{ruleId}"  // 周期账单编辑（ruleId = new 表示新建）
     const val RECONCILE = "reconcile?account={account}"  // 对账（reconciled）；不传 account = 全部账户
     const val BUDGET_ALERT_HISTORY = "budget_alert_history"  // 预算提醒记录（budget_alerts）
     const val AVATAR_EDIT = "avatar_edit?uri={uri}"  // 调整头像（选图后裁剪保存）
@@ -268,14 +282,18 @@ private val ImmersiveRoutes: Set<String> = TabRouteSet + setOf(
     Routes.REIMBURSE_MANAGE,
     Routes.LEDGER_MANAGE,
     Routes.RECURRING_MANAGE,
+    Routes.RECURRING_EDIT,
     Routes.RECONCILE,
     Routes.BUDGET_ALERT_HISTORY,
     Routes.BACKUP_SETTINGS,
+    Routes.DIAG_LOG,
     Routes.CLOUD_BACKUP,
     Routes.CATEGORY_MANAGE,
     Routes.ABOUT,
     Routes.DONATION,
     Routes.CHANGELOG,
+    Routes.UPDATE,
+    Routes.DEV_ROADMAP,
     Routes.GUIDE_TUTORIAL,
     // 引导页顶栏是自定义短横条进度，安全区由页面自己吃（statusBarsPadding）；
     // 登记进 ImmersiveRoutes 才不会被 ijiRoute 再垫一次顶部安全区。
@@ -283,7 +301,6 @@ private val ImmersiveRoutes: Set<String> = TabRouteSet + setOf(
     Routes.ONBOARDING_RECONFIGURE,
     Routes.LICENSE,
     Routes.PRIVACY,
-    Routes.CRASH_LOG,
     Routes.AVATAR_EDIT,
     // AI 记账及其相关子页都用 MineSubPage（浮层 IjiTopBar + 自己消费安全区）。
     // Routes.AI 必须在这里：它同样用 MineSubPage，漏登记会让外层再垫一次安全区，
@@ -292,6 +309,7 @@ private val ImmersiveRoutes: Set<String> = TabRouteSet + setOf(
     Routes.PROMPTS,
     Routes.PROMPT_EDIT,
     Routes.LOCAL_RULE_EDIT,
+    Routes.BUILTIN_RULES,
     Routes.NOTIFICATION_RULES,
     Routes.SMART_CAPTURE,
 )
@@ -348,31 +366,33 @@ fun IjiApp() {
     val context = androidx.compose.ui.platform.LocalContext.current
     val activity = context as? androidx.activity.ComponentActivity
 
-    // 隐私政策门禁：首次使用 / 政策版本升级后必须先显式同意。
-    // 与锁屏同构地提前 return —— 未同意时 NavHost / Scaffold / 底栏都不存在，
-    // 返回键在 PrivacyConsentScreen 内被接成「不同意并退出」，绕不过去。
-    var privacyAgreed by remember {
-        mutableStateOf(
-            SettingsRepository.getInt(context, SettingsRepository.KEY_PRIVACY_AGREED_VERSION, 0)
-                >= privacyPolicyVersion
-        )
-    }
-    if (!privacyAgreed) {
-        PrivacyConsentScreen(
-            onAgree = { privacyAgreed = true },
-            onDecline = { context.exitApp() },
-        )
-        return
-    }
+    // 隐私同意并入引导的「协议与声明」页（Nexio 口径）：未同意当前版本政策时直接进引导，
+    // 在引导内完成同意；政策版本升级 / 撤回同意的用户下次冷启动重新走一遍完整引导。
+    val privacyAgreed = SettingsRepository.getInt(
+        context,
+        SettingsRepository.KEY_PRIVACY_AGREED_VERSION,
+        0,
+    ) >= privacyPolicyVersion
 
     // 引导状态：FRESH = 存量用户 / 尚未同意隐私；PENDING = 刚同意隐私、引导待完成；
-    // DONE = 完成或跳过。读的是 SettingsRepository 内存缓存（Application 已 warmUp），组合期零磁盘 IO。
-    // 不用 remember 固定：同意隐私会触发重组，此时要读到刚写入的 PENDING。
+    // DONE = 完成。读的是 SettingsRepository 内存缓存（Application 已 warmUp），组合期零磁盘 IO。
     val onboardingState = SettingsRepository.getInt(
         context,
         SettingsRepository.KEY_ONBOARDING_STATE,
         SettingsRepository.ONBOARDING_FRESH,
     )
+    // 1.0.5（构建 8）起引导全面重构：没完整走过该版本引导的安装（老版本升级 / 首装 /
+    // 卸载重装）都从欢迎页完整过一遍；走完引导记录当前构建号，之后不再触发。
+    val onboardingRunVersion = SettingsRepository.getInt(
+        context,
+        SettingsRepository.KEY_ONBOARDING_RUN_VERSION,
+        0,
+    )
+    // 先走引导的三个条件：政策未同意（含版本升级 / 撤回重进）、同意过但引导没走完、
+    // 当前安装还没走过 1.0.5 的重构引导。
+    val startOnOnboarding = !privacyAgreed ||
+        onboardingState == SettingsRepository.ONBOARDING_PENDING ||
+        onboardingRunVersion < SettingsRepository.ONBOARDING_TRIGGER_VERSION_CODE
 
     // 应用锁状态：只在**进程冷启动**时锁一次（从后台划掉 / 被系统杀掉后再进会走这里）。
     // 回前台不再重新验证——每次切出去看条通知回来都要输密码太折磨（用户要求）。
@@ -408,8 +428,8 @@ fun IjiApp() {
     val pendingRoute by NavIntentHolder.pendingRoute.collectAsStateWithLifecycle()
     LaunchedEffect(pendingRoute, onboardingState) {
         val route = pendingRoute ?: return@LaunchedEffect
-        // 引导未完成时，通知冷启动不得把首屏顶成目标页；放行后状态变 DONE，这里再消费
-        if (onboardingState == SettingsRepository.ONBOARDING_PENDING) return@LaunchedEffect
+        // 引导未完成时，通知冷启动不得把首屏顶成目标页；走完引导放行后这里再消费
+        if (startOnOnboarding) return@LaunchedEffect
         when (route) {
             // 面板不是页面，交给 NavController 会因无对应目的地而崩
             Routes.QUICK_ADD, Routes.QUICK_ADD_TEMPLATE -> {
@@ -438,7 +458,7 @@ fun IjiApp() {
     // 第二帧才翻成 ONBOARDING 收回去 —— 底栏「弹出又滑走」闪一下（已踩过）。
     // 回落值与 startDestination 一致后，引导首帧就是 hidden，正常启动首帧仍是 HOME、无变化。
     val currentRoute = backStackEntry?.destination?.route
-        ?: if (onboardingState == SettingsRepository.ONBOARDING_PENDING) Routes.ONBOARDING else Routes.HOME
+        ?: if (startOnOnboarding) Routes.ONBOARDING else Routes.HOME
 
     // 主 tab 路由（顺序 = 底栏顺序）：决定底栏显隐，也决定 tab 转场的滑动方向
     val tabOrder = TabOrder
@@ -587,23 +607,25 @@ fun IjiApp() {
                 modifier = Modifier.padding(bottom = 96.dp),
             )
         },
-    ) { innerPadding ->
+    ) { _ ->
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 // 背景铺满（含状态栏区域），否则二级页面顶部会露出窗口底色形成色带。
                 .background(MaterialTheme.colorScheme.background)
-                // 只垫底部：顶部安全区改由每个目的地在自己的容器里处理（见 ijiRoute），
-                // 否则切页第一帧整个 NavHost 就会跳一个状态栏高度。
-                .padding(bottom = innerPadding.calculateBottomPadding()),
+                // 上下都不垫系统栏 inset（edge-to-edge）：内容铺到屏幕最底，滚动时从手势条下穿过。
+                // 顶部安全区由每个目的地在自己的容器里处理（见 ijiRoute），否则切页第一帧
+                // 整个 NavHost 会跳一个状态栏高度；底部导航栏 inset 由各页滚动内容的底部留白
+                // （ijiPageBottomPadding）与贴底悬浮件（navigationBarsPadding）自己让出——
+                // 若在这里垫，滚动视口会被截在小白条上方，底部留出一条空白的页面底色。
         ) {
             // 宽屏（平板/横屏）走左侧 rail，手机走底部悬浮胶囊
             val wideLayout = maxWidth >= 600.dp
             NavHost(
                 navController = navController,
-                // 同意隐私后落地的第一屏就是引导页（隐私门禁尚未 return 时 NavController 还不存在，
-                // 用 startDestination 等价于「同意后跳转」；同意后未完成就被杀进程也能兜住）
-                startDestination = if (onboardingState == SettingsRepository.ONBOARDING_PENDING) {
+                // 未同意当前版本隐私政策、或同意过但引导没走完的用户，第一屏就是引导页
+                // （欢迎 → 协议与声明 → 配置步骤 → 完成）；同意在引导内的协议页完成。
+                startDestination = if (startOnOnboarding) {
                     Routes.ONBOARDING
                 } else {
                     Routes.HOME
@@ -622,10 +644,21 @@ fun IjiApp() {
                 // - push：新页从右推入 + 淡入，旧页左移 1/4 + 淡出（视差）；
                 // - pop：方向相反的视差回位；
                 // - 低内存设备自动关掉动画；系统「移除动画」由 MotionDurationScale 处理。
-                enterTransition = { motion.enter(this) },
-                exitTransition = { motion.exit(this) },
-                popEnterTransition = { motion.popEnter(this) },
-                popExitTransition = { motion.popExit(this) },
+                // 特例「引导收尾 → 主页」：引导页已由内部收尾动画纵深退去（缩小+模糊+淡出），
+                // 主页这里从深处推进落位（1.05→1 + 淡入），一镜到底接住镜头；引导页自身
+                // 不再叠加 NavMotion 的横向滑出（避免纵向退场被横向位移打断）。
+                enterTransition = {
+                    if (isOnboardingFinishToHome(this)) onboardingHomeEnter() else motion.enter(this)
+                },
+                exitTransition = {
+                    if (isOnboardingFinishToHome(this)) ExitTransition.None else motion.exit(this)
+                },
+                popEnterTransition = {
+                    if (isOnboardingFinishToHome(this)) onboardingHomeEnter() else motion.popEnter(this)
+                },
+                popExitTransition = {
+                    if (isOnboardingFinishToHome(this)) ExitTransition.None else motion.popExit(this)
+                },
             ) {
                 ijiRoute(Routes.HOME) {
                     HomeScreen(
@@ -633,6 +666,7 @@ fun IjiApp() {
                         onNavigateLedgerManage = { navController.navigate(Routes.LEDGER_MANAGE) },
                         onNavigateBillDetail = { navController.navigate("bill_detail/$it") },
                         onEditBillDetail = { navController.navigate("bill_detail/$it?edit=true") },
+                        onNavigateReimburse = { navController.navigate(Routes.REIMBURSE_MANAGE) },
                     )
                 }
                 // 首次启动引导：完成 / 跳过都把引导出栈后落主页（onCancel 在首启模式下不会被调用）
@@ -697,6 +731,7 @@ fun IjiApp() {
                         onNavigateBorrowLend = {
                             navController.navigate("borrow_lend/${it.name}")
                         },
+                        onNavigateReimburse = { navController.navigate(Routes.REIMBURSE_MANAGE) },
                         highlightAccountId = highlight,
                         onHighlightConsumed = {
                             entry.savedStateHandle.remove<Long>(KEY_HIGHLIGHT_ACCOUNT)
@@ -841,8 +876,14 @@ fun IjiApp() {
                 ijiRoute(Routes.CLOUD_BACKUP) {
                     CloudBackupScreen(onBack = { navController.popBackStack() })
                 }
+                ijiRoute(Routes.DIAG_LOG) {
+                    DiagLogScreen(onBack = { navController.popBackStack() })
+                }
                 ijiRoute(Routes.REIMBURSE_MANAGE) {
-                    ReimburseManageScreen(onBack = { navController.popBackStack() })
+                    ReimburseManageScreen(
+                        onBack = { navController.popBackStack() },
+                        onOpenBill = { navController.navigate("bill_detail/$it") },
+                    )
                 }
                 ijiRoute(Routes.TEMPLATE_MANAGE) {
                     TemplateManageScreen(
@@ -934,7 +975,18 @@ fun IjiApp() {
                     LedgerManageScreen(onBack = { navController.popBackStack() })
                 }
                 ijiRoute(Routes.RECURRING_MANAGE) {
-                    RecurringManageScreen(onBack = { navController.popBackStack() })
+                    RecurringManageScreen(
+                        onBack = { navController.popBackStack() },
+                        onEditRule = { id ->
+                            navController.navigate(if (id == 0L) "recurring_edit/new" else "recurring_edit/$id")
+                        },
+                    )
+                }
+                ijiRoute(Routes.RECURRING_EDIT) { entry ->
+                    com.iji.app.ui.mine.RecurringEditScreen(
+                        ruleId = entry.arguments?.getString("ruleId").orEmpty(),
+                        onBack = { navController.popBackStack() },
+                    )
                 }
                 ijiRoute(
                     Routes.RECONCILE,
@@ -1018,15 +1070,22 @@ fun IjiApp() {
                 ijiRoute(Routes.ABOUT) {
                     AboutScreen(
                         onBack = { navController.popBackStack() },
-                        onNavigateCrashLog = { navController.navigate(Routes.CRASH_LOG) },
-                        onNavigateChangelog = { navController.navigate(Routes.CHANGELOG) },
+                        onNavigateGuide = { navController.navigate(Routes.GUIDE_TUTORIAL) },
                         onNavigateLicense = { navController.navigate(Routes.LICENSE) },
                         onNavigatePrivacy = { navController.navigate(Routes.PRIVACY) },
+                        onNavigateDiag = { navController.navigate(Routes.DIAG_LOG) },
                     )
                 }
                 ijiRoute(Routes.DONATION) { DonationScreen(onBack = { navController.popBackStack() }) }
-                ijiRoute(Routes.CRASH_LOG) { CrashLogScreen(onBack = { navController.popBackStack() }) }
                 ijiRoute(Routes.CHANGELOG) { ChangelogScreen(onBack = { navController.popBackStack() }) }
+                ijiRoute(Routes.UPDATE) {
+                    UpdateScreen(
+                        onBack = { navController.popBackStack() },
+                        onNavigateChangelog = { navController.navigate(Routes.CHANGELOG) },
+                        onNavigateRoadmap = { navController.navigate(Routes.DEV_ROADMAP) },
+                    )
+                }
+                ijiRoute(Routes.DEV_ROADMAP) { RoadmapScreen(onBack = { navController.popBackStack() }) }
                 ijiRoute(Routes.GUIDE_TUTORIAL) {
                     GuideTutorialScreen(
                         onBack = { navController.popBackStack() },
@@ -1056,6 +1115,14 @@ fun IjiApp() {
                         onOpenPrompt = { kind -> navController.navigate("prompt_edit/${kind.key}") },
                         onOpenRule = { id -> navController.navigate("local_rule_edit/$id") },
                         onCreateRule = { navController.navigate("local_rule_edit/new") },
+                        onOpenBuiltinRules = { navController.navigate(Routes.BUILTIN_RULES) },
+                        onNavigateAi = { navController.navigate(Routes.AI) },
+                    )
+                }
+                ijiRoute(Routes.BUILTIN_RULES) {
+                    com.iji.app.ui.ai.BuiltinRulesScreen(
+                        onBack = { navController.popBackStack() },
+                        onOpenRule = { id -> navController.navigate("local_rule_edit/$id") },
                     )
                 }
                 ijiRoute(Routes.PROMPT_EDIT) { entry ->
@@ -1126,14 +1193,15 @@ fun IjiApp() {
                         maxWidth * 0.21f * MainTabs.size,
                         maxWidth - 24.dp - 10.dp - 56.dp,
                     )
-                    // 胶囊可覆盖透明手势条；三键导航不透明，让到它上方
+                    // 胶囊底边恒在导航栏 inset 之上再留 8dp：手势条从胶囊下方露出，内容在两者下穿过；
+                    // 三键导航同理，不会被胶囊压住。根容器已不再垫底部 inset，必须在这里自己让。
                     val navBottom = WindowInsets.navigationBars
                         .asPaddingValues()
                         .calculateBottomPadding()
                     Box(
                         Modifier
                             .fillMaxWidth()
-                            .padding(bottom = if (navBottom > 40.dp) navBottom + 8.dp else 8.dp)
+                            .padding(bottom = navBottom + 8.dp)
                             .height(56.dp),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -1186,10 +1254,13 @@ fun IjiApp() {
             }
         }
 
-        // 应用更新：A 启动即检查（静默，每天一次）+ A/B 共用的更新弹窗。
-        // 必须留在 Scaffold 内容 lambda 内，IjiDialog 的弹层宿主由它提供。
+        // 应用更新：A 启动即检查（静默，每天一次），发现新版本弹窗告知；
+        // 手动检查已独立为「更新」子页（Routes.UPDATE，入口在设置页「关于」组），与弹窗共用 UpdateFlow 状态机。
+        // 弹窗必须留在 Scaffold 内容 lambda 内，IjiDialog 的弹层宿主由它提供。
         StartupUpdateCheck()
         UpdateDialog()
+        // 云端远程配置（§9.2.2）：启动后台拉一次配置；有未读公告时弹一次，引导页不打扰
+        AnnouncementHost(enabled = currentRoute !in setOf(Routes.ONBOARDING, Routes.ONBOARDING_RECONFIGURE))
 
         AddTransactionSheet(
             show = showAddSheet,
@@ -1263,3 +1334,19 @@ private fun navigateToTab(navController: NavHostController, route: String) {
         restoreState = true
     }
 }
+
+// 「引导收尾 → 主页」一镜到底特例：只在引导页完成落盘去主页这一条边上生效，
+// 引导中途去头像编辑页（ONBOARDING → AVATAR_EDIT）仍走 NavMotion 常规推入。
+private fun isOnboardingFinishToHome(
+    scope: AnimatedContentTransitionScope<NavBackStackEntry>,
+): Boolean =
+    scope.targetState.destination.route == Routes.HOME &&
+        (scope.initialState.destination.route == Routes.ONBOARDING ||
+            scope.initialState.destination.route == Routes.ONBOARDING_RECONFIGURE)
+
+/** 主页从引导页退去的纵深处推进落位：时长与引导页内部收尾动画（FINISH_MS=360）对齐 */
+private fun onboardingHomeEnter(): EnterTransition =
+    scaleIn(
+        initialScale = 1.05f,
+        animationSpec = tween(360, easing = FastOutSlowInEasing),
+    ) + fadeIn(tween(360, easing = LinearOutSlowInEasing))

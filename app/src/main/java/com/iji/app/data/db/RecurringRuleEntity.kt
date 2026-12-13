@@ -12,6 +12,13 @@ data class RecurringRuleEntity(
     val amountCents: Long,
     val note: String,
     val account: String,
+    /** 转账的转入账户（仅 TRANSFER 有值）；存量行空串 = 非转账 */
+    val toAccount: String = "",
+    /** 标签，逗号分隔（与 transactions.tags 同口径） */
+    val tags: String = "",
+    /** 不计入收支 / 预算；生成交易时透传给 transactions 的同名列 */
+    val excludeFromStats: Boolean = false,
+    val excludeFromBudget: Boolean = false,
     val freq: String,
     val nextRunDate: Long,
     val enabled: Boolean,

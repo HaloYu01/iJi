@@ -23,8 +23,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.iji.app.data.repository.SettingsRepository
 import com.iji.app.ui.theme.Radius
 import top.yukonga.miuix.kmp.basic.NumberPicker
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -32,13 +34,19 @@ import java.time.LocalDateTime
 import java.time.YearMonth
 
 // ───────────────────────── 滚轮尺寸（五个滚轮共用一套常量，改一处即整体同步）─────────────────────────
-// 排版：五个滚轮排在**同一行** —— 左边一组「年 月 日」，右边一组「时 分」，组内 2dp、组间 14dp。
+// 排版：五个滚轮排在**同一行** —— 左边一组「年 月 日」，右边一组「时 分」；
+// 日期组内 2dp、时↔分 10dp（两列文字不能贴死）、日期↔时间组间 14dp。
 // 需求背景：原先三列用 `weight` 平分弹窗整宽，文字居中后列与列之间空出一大截（很散）；
 // 行高又跟随库默认（45dp），显得松散。现在列宽只比文字略宽，整行居中，宽屏不散、窄屏不溢出。
 /** 每项行高：40dp（库默认 45dp）。 */
 private val PickerItemHeight = 40.dp
-/** 组内列间距（年↔月、月↔日、时↔分）：2dp，仅作最小分隔。 */
+/** 组内列间距（年↔月、月↔日）：2dp，仅作最小分隔。 */
 private val PickerColumnGap = 2.dp
+/**
+ * 「时 ↔ 分」列间距：10dp，比日期组内 2dp 宽——两列文字（尤其 12h 的「下午X」）
+ * 不能贴在一起，但又要保持 < 日期↔时间组的 14dp 分组层次。
+ */
+private val HourMinuteGap = 10.dp
 /**
  * 日期组与时间组之间的间距：14dp，明显大于组内列间距，
  * 让「年 月 日 | 时 分」在视觉上分成两组、又同属一行。
@@ -51,9 +59,11 @@ private val YearColumnWidth = 72.dp
 private val MonthDayColumnWidth = 64.dp
 /** 「时 / 分」列宽（如「06」「28」约 25dp）。 */
 private val HourMinuteColumnWidth = 44.dp
-/** 整行所需宽度（含全部列间距）；窄屏时按 `可用宽度 / 此值` 等比缩小，保证不溢出。 */
-private val PickerRowWidth = YearColumnWidth + MonthDayColumnWidth * 2 +
-    HourMinuteColumnWidth * 2 + PickerColumnGap * 4 + DateToTimeGap
+/**
+ * 12h 制「时」列宽：24sp 下最长 label「下午12」约 75dp，76dp 会被滚轮截成「下...」；
+ * 与提醒时刻弹窗（32sp 给 136dp）等比，给 104dp 保证四字完整显示。
+ */
+private val Hour12ColumnWidth = 104.dp
 
 /**
  * Miuix 风格的「日期 + 时间」选择弹窗。
@@ -111,6 +121,7 @@ fun DateTimePickerDialog(
 ) {
     val now = remember { LocalDateTime.now() }
     val today = now.toLocalDate()
+    val is24Hour = SettingsRepository.getIs24Hour(LocalContext.current)
 
     // 年份上限：不晚于今年（同时保证区间非空）
     val maxYear = minOf(yearRange.last, today.year).coerceAtLeast(yearRange.first)
@@ -223,7 +234,12 @@ fun DateTimePickerDialog(
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
             // 宽屏（可用宽度够放整行）时 1:1 用固定列宽 → 紧凑不散开；
             // 窄屏按比例整体缩小 → 绝不溢出弹窗（文字本身比列宽窄不少，缩一点也放得下）。
-            val fit = (maxWidth / PickerRowWidth).coerceAtMost(1f)
+            val hourColumnWidth = if (is24Hour) HourMinuteColumnWidth else Hour12ColumnWidth
+            // 分列恒为两位数字，宽度不随时制变——此前误用时列宽把分列也算大，fit 偏小整行被无谓缩小
+            val pickerRowWidth = YearColumnWidth + MonthDayColumnWidth * 2 +
+                hourColumnWidth + HourMinuteColumnWidth +
+                PickerColumnGap * 2 + HourMinuteGap + DateToTimeGap
+            val fit = (maxWidth / pickerRowWidth).coerceAtMost(1f)
             fun col(base: Dp) = base * fit
 
             Row(
@@ -268,14 +284,16 @@ fun DateTimePickerDialog(
                 NumberPicker(
                     value = hour,
                     onValueChange = { hour = it },
-                    modifier = Modifier.width(col(HourMinuteColumnWidth)),
+                    modifier = Modifier.width(col(hourColumnWidth)),
                     range = 0..maxHour,
-                    label = { "%02d".format(it) },
+                    // hour 恒为 0..23 数据值，12h 只换显示（上午9 / 下午12）
+                    label = { formatHourLabel(it, is24Hour) },
                     visibleItemCount = 3,
                     itemHeight = PickerItemHeight,
                     textStyle = MiuixTheme.textStyles.title2,
                 )
-                Spacer(Modifier.width(col(PickerColumnGap)))
+                // 时 ↔ 分单独拉开（10dp），避免 12h 的「下午X」和分钟贴在一起
+                Spacer(Modifier.width(col(HourMinuteGap)))
                 NumberPicker(
                     value = minute,
                     onValueChange = { minute = it },
@@ -289,5 +307,81 @@ fun DateTimePickerDialog(
             }
         }
 
+    }
+}
+
+/**
+ * Miuix 风格的「时刻」选择弹窗（时 + 分双滚轮），记账提醒时刻用。
+ *
+ * 基于 [DateTimePickerDialog] 的滚轮体系，但按时刻选择场景重排（用户定稿样式）：
+ * 只有两列，空间充裕 → 字号升到 `title1`（32sp）、行高 56dp 拉开呼吸感，
+ * 时与分之间加「:」分隔符（与系统时钟数字钟同构）。
+ * 双列用 `SpaceEvenly` 铺满弹窗宽度：时列贴左、分列贴右、冒号居中，
+ * 12h 制时列加宽到能完整放下「下午11」四字，不出现省略号。
+ * 小时恒为 0..23 数据值，12h 制只换显示（`formatHourLabel` 自动带「上午 / 下午」前缀），
+ * 调用方无需区分。
+ *
+ * ⚠️ 调用点必须在 Miuix `Scaffold` 子树内。
+ *
+ * @param show 是否显示。
+ * @param initialHour / initialMinute 打开时的初始时刻（每次 [show] 变 true 时重置）。
+ * @param is24Hour 时刻显示制式（跟随系统/用户设置的小时制）。
+ * @param onConfirm 确定回调，回传 0..23 时与 0..59 分。
+ */
+@Composable
+fun TimePickerDialog(
+    show: Boolean,
+    initialHour: Int,
+    initialMinute: Int,
+    is24Hour: Boolean,
+    onDismiss: () -> Unit,
+    onConfirm: (hour: Int, minute: Int) -> Unit,
+    title: String = "选择提醒时刻",
+) {
+    var hour by remember(show) { mutableIntStateOf(initialHour.coerceIn(0, 23)) }
+    var minute by remember(show) { mutableIntStateOf(initialMinute.coerceIn(0, 59)) }
+
+    IjiDialog(
+        show = show,
+        onDismissRequest = onDismiss,
+        title = title,
+        onConfirm = {
+            onConfirm(hour, minute)
+            onDismiss()
+        },
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            NumberPicker(
+                value = hour,
+                onValueChange = { hour = it },
+                // 32sp 下「下午11」约 128dp，12h 制列宽给足避免截断
+                modifier = Modifier.width(if (is24Hour) 60.dp else 136.dp),
+                range = 0..23,
+                // hour 恒为 0..23 数据值，12h 只换显示（上午9 / 下午12）
+                label = { formatHourLabel(it, is24Hour) },
+                visibleItemCount = 3,
+                itemHeight = 56.dp,
+                textStyle = MiuixTheme.textStyles.title1,
+            )
+            Text(
+                ":",
+                style = MiuixTheme.textStyles.title1,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            NumberPicker(
+                value = minute,
+                onValueChange = { minute = it },
+                modifier = Modifier.width(60.dp),
+                range = 0..59,
+                label = { "%02d".format(it) },
+                visibleItemCount = 3,
+                itemHeight = 56.dp,
+                textStyle = MiuixTheme.textStyles.title1,
+            )
+        }
     }
 }

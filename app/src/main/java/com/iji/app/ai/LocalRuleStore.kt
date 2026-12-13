@@ -87,6 +87,29 @@ object LocalRuleStore {
     }
 
     /**
+     * 内置规则同步到当前 App 版本的定义：新版本补入的关键词 / 分类 / 新增条目刷新进规则表，
+     * 已有条目按最新内容覆盖、**只保留用户的启停状态**；自建与自动记忆规则不动。
+     * 与 [restoreBuiltins] 互补：恢复管「删掉的」，更新管「过时的」。全部已是最新返回 false。
+     */
+    fun updateBuiltins(context: Context): Boolean = synchronized(this) {
+        val defaults = LocalRuleDefaults.all.associateBy { it.id }
+        var changed = false
+        val next = cache.map { rule ->
+            val latest = if (rule.builtin) defaults[rule.id] else null
+            if (latest == null || latest == rule) {
+                rule
+            } else {
+                changed = true
+                latest.copy(enabled = rule.enabled)
+            }
+        } + defaults.values.filter { d -> cache.none { it.id == d.id } }.also {
+            if (it.isNotEmpty()) changed = true
+        }
+        if (!changed) return false
+        save(context, next)
+    }
+
+    /**
      * 按给定 id 顺序重排（拖拽排序落盘）。顺序即并列命中时的优先级（引擎最后一条排序依据）。
      * [orderedIds] 里没有的规则按原相对顺序追加在后，不丢数据；顺序没变返回 false。
      */
@@ -121,6 +144,16 @@ object LocalRuleStore {
             upsert(context, rule)
         }
 
+    /**
+     * 分类改名 → 规则落点自动跟随：把内置 / 自建规则里的旧分类名换成新名。
+     * 「自动 · ××」规则的显示名按新分类重生成；其余规则的显示名不动（那是用户可改的命名）。
+     * 分类**删除**不做同步：规则保留旧名，命中时走「未识别分类」提示，失效对用户可见。
+     */
+    fun renameCategory(context: Context, old: String, new: String): Boolean = synchronized(this) {
+        val next = renamedRules(cache, old, new) ?: return false
+        save(context, next)
+    }
+
     /** 导出（JSON 文本）；给「导出规则」用 */
     fun exportJson(context: Context): String = rulesToJson(rules(context))
 
@@ -138,6 +171,21 @@ object LocalRuleStore {
 
     /** 新规则 id：时间戳足够（同一毫秒内连点两次的概率可忽略，且同 id 只会覆盖自己） */
     fun newRuleId(): String = "user-${System.currentTimeMillis()}"
+
+    /** 纯映射（单测用）：没有任何规则引用旧名 / 新旧同名时返回 null，调用方不落盘 */
+    internal fun renamedRules(rules: List<LocalRule>, old: String, new: String): List<LocalRule>? {
+        if (old == new) return null
+        var changed = false
+        val next = rules.map { rule ->
+            if (rule.category != old) {
+                rule
+            } else {
+                changed = true
+                if (rule.auto) rule.copy(category = new, name = "自动 · $new") else rule.copy(category = new)
+            }
+        }
+        return if (changed) next else null
+    }
 
     // ── 持久化 ──
 

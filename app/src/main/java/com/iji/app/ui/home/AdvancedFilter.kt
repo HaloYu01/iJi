@@ -26,12 +26,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.iji.app.data.model.Category
+import com.iji.app.data.model.MonthStart
 import com.iji.app.data.model.Transaction
 import com.iji.app.data.model.TransactionType
 import com.iji.app.data.repository.CategoryCatalog
+import com.iji.app.data.repository.SettingsRepository
 import com.iji.app.ui.components.IjiDialog
 import com.iji.app.ui.components.IjiTextAction
 import com.iji.app.ui.theme.AppleRed
@@ -145,7 +148,7 @@ val SearchFilterSaver: Saver<SearchFilter, Any> = listSaver(
     },
 )
 
-/** 单笔账单是否命中筛选条件（不含「报销列」开关，由调用方叠加） */
+/** 单笔账单是否命中筛选条件；报销不再参与筛选（核销统一去应收 / 垫付页） */
 internal fun Transaction.matchesFilter(f: SearchFilter): Boolean {
     val q = f.query.trim()
     if (q.isNotBlank() && !matchesKeyword(q)) return false
@@ -307,10 +310,12 @@ fun AdvancedFilterDialog(
             if (draft.scope == SearchScope.RANGE) {
                 // 手机上敲 10 个字符选日期太费劲：先给常用区间，再允许手动改
                 val today = LocalDate.now()
-                val presets = remember(today) {
+                val monthStartDay = SettingsRepository.getMonthStartDay(LocalContext.current)
+                val presets = remember(today, monthStartDay) {
                     listOf(
                         "近 7 天" to (today.minusDays(6) to today),
-                        "本月" to (today.withDayOfMonth(1) to today),
+                        // 与首页「本月」同口径（口径月起点）
+                        "本月" to (MonthStart.startOf(MonthStart.anchorOf(today, monthStartDay), monthStartDay) to today),
                         "近 3 月" to (today.minusMonths(3) to today),
                         "今年" to (today.withDayOfMonth(1).withMonth(1) to today),
                     )
@@ -428,7 +433,7 @@ fun AdvancedFilterDialog(
 
 @Composable
 private fun SectionTitle(text: String) {
-    Text(text, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+    Text(text, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
 }
 
 /** 分类胶囊组：点击切换选中，多个分类之间是「或」的关系 */
@@ -454,7 +459,7 @@ private fun CategoryChips(
                 Text(
                     cat.name,
                     style = MaterialTheme.typography.bodySmall,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                    fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
                     color = if (selected) MiuixPrimary else TextSecondary,
                 )
             }
@@ -483,7 +488,7 @@ private fun <T> ChipRow(
                 Text(
                     label(item),
                     style = MaterialTheme.typography.bodySmall,
-                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                    fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
                     color = if (selected) MiuixPrimary else TextSecondary,
                 )
             }

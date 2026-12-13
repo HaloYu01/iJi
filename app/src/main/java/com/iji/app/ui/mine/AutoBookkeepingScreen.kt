@@ -50,6 +50,7 @@ import com.iji.app.ui.components.IjiSettingsDropdownRow
 import com.iji.app.ui.components.IjiSettingsRow
 import com.iji.app.ui.components.LocalSnackbarController
 import com.iji.app.ui.components.ijiTopBarContentPadding
+import com.iji.app.ui.components.ijiPageBottomPadding
 import com.iji.app.ui.overlay.BillOverlay
 import com.iji.app.ui.theme.LocalDimens
 import com.iji.app.ui.theme.Radius
@@ -190,7 +191,7 @@ fun AutoBookkeepingScreen(
                 .verticalScroll(rememberScrollState())
                 .imePadding()
                 .padding(horizontal = LocalDimens.current.screenPadding)
-                .padding(top = ijiTopBarContentPadding(), bottom = 32.dp),
+                .padding(top = ijiTopBarContentPadding(), bottom = ijiPageBottomPadding(32.dp)),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             // 一张卡解决两个开关：总闸（管三条链路）和方式（全自动 / 半自动）。

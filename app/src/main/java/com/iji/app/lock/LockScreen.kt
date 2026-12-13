@@ -3,6 +3,7 @@
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import com.iji.app.ui.components.ijiPageBottomPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -65,7 +66,7 @@ fun LockScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
-            .padding(24.dp),
+            .padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = ijiPageBottomPadding(24.dp)),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Spacer(Modifier.weight(1f))
@@ -74,7 +75,7 @@ fun LockScreen(
         Text(
             "输入密码",
             style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Medium,
         )
         Spacer(Modifier.height(8.dp))
         Text(
@@ -190,7 +191,7 @@ private fun LockKey(label: String, modifier: Modifier = Modifier, onClick: () ->
         Text(
             label,
             style = MaterialTheme.typography.titleLarge,
-            fontSize = 22.sp,
+            fontSize = 24.sp,
             color = MaterialTheme.colorScheme.onSurface,
         )
     }

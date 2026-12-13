@@ -40,6 +40,7 @@ import androidx.compose.ui.zIndex
 import com.iji.app.autorecord.AutoCategoryPriorityStore
 import com.iji.app.ui.components.IjiSettingsDivider
 import com.iji.app.ui.components.IjiSettingsSection
+import com.iji.app.ui.components.ijiSwitchColors
 import com.iji.app.ui.theme.MiuixPrimary
 import com.iji.app.ui.theme.TextSecondary
 import kotlin.math.roundToInt
@@ -109,7 +110,7 @@ fun AutoCategoryPriorityCard() {
                         Text(
                             "${index + 1}",
                             style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Medium,
                             color = if (enabled) MiuixPrimary else TextSecondary,
                         )
                     }
@@ -133,6 +134,7 @@ fun AutoCategoryPriorityCard() {
                         checked = enabled,
                         // 兜底层关掉会让账单没有分类，只给它禁用态
                         enabled = AutoCategoryPriorityStore.canDisable(layer),
+                        colors = ijiSwitchColors(),
                         onCheckedChange = { on ->
                             AutoCategoryPriorityStore.setEnabled(context, layer, on)
                             disabledLayers = AutoCategoryPriorityStore.disabled(context)

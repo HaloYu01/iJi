@@ -41,8 +41,11 @@ import androidx.compose.ui.unit.dp
 import com.iji.app.ai.AiBookkeepingService
 import com.iji.app.ai.LocalRule
 import com.iji.app.ai.LocalRuleStore
+import com.iji.app.data.model.Category
+import com.iji.app.data.model.TransactionType
 import com.iji.app.data.repository.CategoryCatalog
 import com.iji.app.ui.components.ContentState
+import com.iji.app.ui.components.IjiCategoryPickerDialog
 import com.iji.app.ui.components.IjiDialog
 import com.iji.app.ui.components.IjiSegmentedContent
 import com.iji.app.ui.components.IjiSegmentedRow
@@ -53,7 +56,6 @@ import com.iji.app.ui.components.StateSize
 import com.iji.app.ui.components.StateView
 import com.iji.app.ui.components.ijiButtonFocusRing
 import com.iji.app.ui.components.ijiPrimaryButtonColors
-import com.iji.app.ui.theme.AppleTertiaryBackground
 import com.iji.app.ui.theme.Radius
 import com.iji.app.ui.theme.TextSecondary
 import com.kyant.capsule.ContinuousRoundedRectangle
@@ -67,6 +69,9 @@ import kotlin.math.roundToLong
  * 留在 `ui.ai` 包是因为确认卡渲染的是 AI/本地规则的解析结果，与「AI 配置」页无关。
  * 与页面文件分开是为了让 `SmartCaptureScreen.kt` 只留状态机与布局骨架。
  */
+
+/** 模型给了目录外词（或分类被删）时的占位行颜色（与未分类同灰） */
+private const val CATEGORY_PLACEHOLDER_COLOR = 0xFF9CA3AF
 
 /**
  * 可编辑确认卡：类型 / 金额 / 分类 / 账户 / 备注 / 标签**全部就地可改**。
@@ -119,8 +124,22 @@ internal fun ParseResultCard(
         val list = if (type == "income") CategoryCatalog.incomes else CategoryCatalog.expenses
         list.map { it.name }
     }
-    // 选择器候选：目录 + 当前值（当前值不在目录里也要显示出来，让用户看到并改掉）
-    val pickerNames = remember(type, category) { (catalogNames + category).distinct() }
+    // 选择器候选（带 id / 颜色供两级弹窗渲染）：目录 + 当前值兜底行（模型通用词对不上目录时也可见可选）
+    val pickerOptions = remember(type, category) {
+        val list = if (type == "income") CategoryCatalog.incomes else CategoryCatalog.expenses
+        if (category.isNotBlank() && list.none { it.name == category }) {
+            listOf(
+                Category(
+                    id = "",
+                    name = category,
+                    color = CATEGORY_PLACEHOLDER_COLOR,
+                    type = TransactionType.EXPENSE,
+                ),
+            ) + list
+        } else {
+            list
+        }
+    }
     val categoryValid = type == "transfer" || category in catalogNames
 
     /** 切类型：分类候选跟着收支方向换；当前分类在新方向里不存在就落「其他」 */
@@ -185,7 +204,7 @@ internal fun ParseResultCard(
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(Radius.xxl),
-        colors = CardDefaults.cardColors(containerColor = AppleTertiaryBackground),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
     ) {
         Column(Modifier.padding(20.dp)) {
             // 识别来源并入标题：这条结果从哪条链路来的（通知规则/AI/本地规则/本地识别/云端识别），
@@ -307,28 +326,17 @@ internal fun ParseResultCard(
         }
     }
 
-    // 分类就地修正：单选弹窗（与规则编辑页同款交互）
-    IjiDialog(
+    // 分类就地修正：两级下钻弹窗（与规则编辑页 / 自动记账共用组件同款交互）
+    IjiCategoryPickerDialog(
         show = showCategoryPicker,
-        onDismissRequest = { showCategoryPicker = false },
-        title = "选择分类",
-        showDismiss = false,
-        confirmText = "关闭",
-        onConfirm = { showCategoryPicker = false },
-    ) {
-        LazyColumn(Modifier.height(360.dp)) {
-            items(pickerNames) { item ->
-                PickerRow(
-                    label = item,
-                    selected = item == category,
-                    onClick = {
-                        category = item
-                        showCategoryPicker = false
-                    },
-                )
-            }
-        }
-    }
+        options = pickerOptions,
+        current = category,
+        onDismiss = { showCategoryPicker = false },
+        onSelect = { picked ->
+            category = picked.name
+            showCategoryPicker = false
+        },
+    )
 
     // 账户就地修正：「不指定」= 落库不带账户（余额不联动，与批量导入同口径）
     IjiDialog(

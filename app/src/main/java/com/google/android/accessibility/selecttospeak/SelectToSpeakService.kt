@@ -31,6 +31,7 @@ import com.iji.app.accessibility.CaptureStart
 import com.iji.app.accessibility.PaymentActionReceiver
 import com.iji.app.accessibility.PaymentNotificationFilter
 import com.iji.app.accessibility.PaymentNotificationParser
+import com.iji.app.accessibility.PaymentAccessibilityStatus
 import com.iji.app.accessibility.ScreenCaptureFlow
 import com.iji.app.accessibility.VolumeKeyComboTracker
 import com.iji.app.MainActivity
@@ -262,15 +263,16 @@ class SelectToSpeakService : AccessibilityService() {
 
     // ── 音量键快捷识屏（原独立服务合入版）──────────────────────────────────
     //
-    // 系统音量键快捷方式是 toggle 语义，无法指向常驻服务（按住音量键会把已启用的
-    // 服务关掉，等于一键杀死自动记账），所以触发改由本服务自行检测「双音量键同按
-    // 2 秒」：应用内开关是唯一开关，关闭时 onKeyEvent 完全直通、不记录任何按键。
+    // 系统音量键快捷键是 toggle 语义，正式入口由一次性 VolumeKeyCaptureService 承担。
+    // 这里只保留未绑定时的双键检测兜底；绑定后必须直通，避免同一组合触发两条识屏链路。
 
     private val volumeKeyTracker = VolumeKeyComboTracker(VOLUME_KEY_HOLD_MS)
     private var pendingVolumeComboStart = 0L
 
     override fun onKeyEvent(event: KeyEvent): Boolean {
         if (!CapturePreferences.volumeKeyEnabled(this)) return false
+        // 系统快捷键已绑定到一次性入口时由系统触发，常驻服务不能再抢一次，避免 Busy
+        if (PaymentAccessibilityStatus.isVolumeShortcutBound(this)) return false
         val decision = volumeKeyTracker.onKey(event.action, event.keyCode, SystemClock.elapsedRealtime())
         scheduleVolumeKeyTrigger()
         return decision == VolumeKeyComboTracker.Decision.CONSUME
@@ -539,9 +541,9 @@ class SelectToSpeakService : AccessibilityService() {
         }
         // 优先用实时树（页面可能已重绘，旧引用会失效）；拿不到才退回事件时的引用。
         // 两者都锚定**事件窗口**，不再猜 active 窗口。
+        // 候选页不等于账单页：全自动等待卡只在命中后由 AutoRecordStore 展示，避免普通页面误弹。
         if (pass == "main") {
             loadingWindowId = windowId
-            BillOverlay.showLoading(this, auto = true)
         }
         val fresh = freshRoot(windowId)
         val root = fresh ?: slot.root

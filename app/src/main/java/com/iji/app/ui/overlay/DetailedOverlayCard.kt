@@ -75,6 +75,7 @@ import com.iji.app.data.repository.SettingsRepository
 import com.iji.app.data.repository.TagStore
 import com.iji.app.ui.components.AccountIconImage
 import com.iji.app.ui.components.CategoryIconImage
+import com.iji.app.ui.components.formatHourLabel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -123,6 +124,7 @@ internal fun DetailedOverlayCard(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
+    val is24Hour = SettingsRepository.getIs24Hour(context)
 
     // 跨样式切换保留进度：index 由父层持有，这里只在首次组合时取初值
     var index by remember {
@@ -398,7 +400,7 @@ internal fun DetailedOverlayCard(
                             FieldCell(
                                 modifier = Modifier.weight(1f),
                                 label = "时间",
-                                value = OverlayFormat.dateTimeLabel(draft.date, minuteOfDay),
+                                value = OverlayFormat.dateTimeLabel(draft.date, minuteOfDay, is24Hour),
                                 icon = {
                                     // 时间 / 备注改用 Miuix 图标，与 app 其余页面同一套字形
                                     Icon(
@@ -1263,6 +1265,7 @@ private fun DatePanel(
  */
 @Composable
 private fun TimeWheels(minuteOfDay: Int, onChange: (Int) -> Unit) {
+    val is24Hour = SettingsRepository.getIs24Hour(LocalContext.current)
     val hour = (minuteOfDay.coerceAtLeast(0)) / 60
     val minute = (minuteOfDay.coerceAtLeast(0)) % 60
     val lightTheme = remember { ThemeController(ColorSchemeMode.Light) }
@@ -1275,9 +1278,10 @@ private fun TimeWheels(minuteOfDay: Int, onChange: (Int) -> Unit) {
             NumberPicker(
                 value = hour,
                 onValueChange = { onChange(it * 60 + minute) },
-                modifier = Modifier.width(64.dp),
+                // 12h 的「上午/下午+数字」更宽，滚轮加宽避免截字
+                modifier = Modifier.width(if (is24Hour) 64.dp else 84.dp),
                 range = 0..23,
-                label = { "%02d".format(it) },
+                label = { formatHourLabel(it, is24Hour) },
                 visibleItemCount = 3,
                 itemHeight = 36.dp,
                 textStyle = MiuixTheme.textStyles.title4,

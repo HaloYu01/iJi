@@ -41,8 +41,10 @@ import com.iji.app.data.model.PaceStatus
 import com.iji.app.ui.budget.BudgetProgressBar
 import com.iji.app.ui.components.formatMoney
 import com.iji.app.ui.components.ijiTopBarContentPadding
+import com.iji.app.ui.components.ijiPageBottomPadding
 import com.iji.app.ui.theme.AppleRed
 import com.iji.app.ui.theme.IncomeGreen
+import com.iji.app.ui.components.ijiSwitchColors
 import com.iji.app.ui.theme.MiuixPrimary
 import com.iji.app.ui.theme.TextSecondary
 import kotlinx.coroutines.launch
@@ -113,7 +115,7 @@ fun BudgetScreen(
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = LocalDimens.current.screenPadding)
-                .padding(top = ijiTopBarContentPadding(), bottom = 32.dp),
+                .padding(top = ijiTopBarContentPadding(), bottom = ijiPageBottomPadding(32.dp)),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             // 本月预算卡片（真实数据 + 统一进度条）
@@ -128,7 +130,7 @@ fun BudgetScreen(
                     Text(
                         formatMoney(bp?.amountCents ?: 0L),
                         style = MaterialTheme.typography.headlineMedium,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.Medium,
                     )
                     Spacer(Modifier.height(16.dp))
 
@@ -155,7 +157,7 @@ fun BudgetScreen(
                             Text(
                                 formatMoney(bp?.spentCents ?: 0L),
                                 style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold,
+                                fontWeight = FontWeight.Medium,
                             )
                         }
                         Column(horizontalAlignment = Alignment.End) {
@@ -171,7 +173,7 @@ fun BudgetScreen(
                             Text(
                                 formatMoney(if (overspent) -remaining else remaining),
                                 style = MaterialTheme.typography.bodyMedium,
-                                fontWeight = FontWeight.SemiBold,
+                                fontWeight = FontWeight.Medium,
                                 color = if (overspent) AppleRed else IncomeGreen,
                             )
                         }
@@ -206,6 +208,7 @@ fun BudgetScreen(
                             }
                             Switch(
                                 checked = bp.budget.carryOver,
+                                colors = ijiSwitchColors(),
                                 onCheckedChange = { on ->
                                     // 预算还没落库（id == 0）时 setCarryOver 找不到行、改了个寂寞，
                                     // 开关会立刻弹回、看起来像"点了没反应"。与「预算提醒」一致：先提示去设预算。
@@ -251,7 +254,7 @@ fun BudgetScreen(
                                         .padding(horizontal = 10.dp, vertical = 6.dp),
                                     textStyle = MaterialTheme.typography.bodyMedium.copy(
                                         color = MiuixPrimary,
-                                        fontWeight = FontWeight.SemiBold,
+                                        fontWeight = FontWeight.Medium,
                                         textAlign = TextAlign.Center,
                                     ),
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -367,7 +370,7 @@ fun BudgetScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("启用提醒", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                Switch(checked = reminderOn, onCheckedChange = { reminderOn = it })
+                Switch(checked = reminderOn, onCheckedChange = { reminderOn = it }, colors = ijiSwitchColors())
             }
             Spacer(Modifier.height(12.dp))
             // 阈值区：标题 + 数字输入同一行，滑块、说明各留一点呼吸间距，避免上下贴死
@@ -394,7 +397,7 @@ fun BudgetScreen(
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                     textStyle = MaterialTheme.typography.bodyMedium.copy(
                         color = if (reminderOn) MiuixPrimary else TextSecondary,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Medium,
                         textAlign = TextAlign.Center,
                     ),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -404,7 +407,7 @@ fun BudgetScreen(
                 Text(
                     "%",
                     style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Medium,
                     color = if (reminderOn) MiuixPrimary else TextSecondary,
                 )
             }

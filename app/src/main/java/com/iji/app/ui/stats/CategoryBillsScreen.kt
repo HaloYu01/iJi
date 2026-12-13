@@ -42,6 +42,7 @@ import com.iji.app.ui.components.CategoryIconImage
 import com.iji.app.ui.components.formatMoney
 import com.iji.app.ui.components.formatSignedMoney
 import com.iji.app.ui.components.ijiTopBarContentPadding
+import com.iji.app.ui.components.ijiPageBottomPadding
 import com.iji.app.ui.mine.MineSubPage
 import com.iji.app.ui.theme.IjiIconSize
 import com.iji.app.ui.theme.LocalDimens
@@ -88,7 +89,7 @@ fun CategoryBillsScreen(
                 start = LocalDimens.current.screenPadding,
                 end = LocalDimens.current.screenPadding,
                 top = ijiTopBarContentPadding(),
-                bottom = 32.dp,
+                bottom = ijiPageBottomPadding(32.dp),
             ),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -152,7 +153,7 @@ private fun SummaryCard(
                 Text(
                     formatMoney(netCents),
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.Medium,
                 )
             }
             Column(horizontalAlignment = Alignment.End) {
@@ -204,7 +205,7 @@ private fun BillRow(transaction: Transaction, categoryName: String, onClick: () 
             Text(
                 formatSignedMoney(TransactionType.EXPENSE, transaction.amountCents),
                 style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Medium,
             )
         }
     }

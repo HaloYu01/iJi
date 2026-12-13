@@ -2,6 +2,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
+    <!-- miuix-blur 0.9.4 声明 minSdk 33，但其 RuntimeShader 路径在 API 33+ 才激活；
+         纹理模糊调用点有 API 33 门控（与全站 backdrop 同口径），低版本退回实色卡片 -->
+    <uses-sdk tools:overrideLibrary="top.yukonga.miuix.kmp.blur" />
+
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- 应用锁指纹解锁：改用平台 android.hardware.biometrics.BiometricPrompt 后，
          该权限不再由 androidx.biometric 的 manifest 合并进来，需自行声明。 -->
@@ -11,8 +15,6 @@
     <!-- 原生实况通知（Android 16 promoted ongoing / Live Updates）：不声明此权限，
          系统会静默忽略 requestPromotedOngoing 只发普通通知（HyperOS 3 超级岛同理） -->
     <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
-    <!-- 语音记账：Android 语音识别由系统弹窗完成，但仍需声明录音权限（否则识别直接失败） -->
-    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- 拍照识别小票：调用系统相机，不申请 CAMERA 权限（由相机 App 自己持有） -->
     <uses-feature android:name="android.hardware.camera" android:required="false" />
 
@@ -37,6 +39,9 @@
     <!-- 应用内更新：下载完新版本后拉起系统安装器。未声明时 ACTION_VIEW 安装 Intent
          会被系统直接拒绝（连「安装未知应用」开关都不会出现） -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- 记账提醒到点触发：AlarmManager 精确闹钟。Android 12+ 需用户在「闹钟与提醒」
+         里授权；未授权时代码回落 setAndAllowWhileIdle，不会静默不提醒 -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
 
     <queries>
         <intent>
@@ -142,6 +147,20 @@
                 android:value="Accessibility service kept in foreground to recognize bills" />
         </service>
 
+        <!-- 系统音量键快捷键的一次性入口：由系统按需唤起，识屏结束立即 disableSelf -->
+        <service
+            android:name=".accessibility.VolumeKeyCaptureService"
+            android:exported="false"
+            android:label="@string/volume_key_accessibility_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/volume_key_accessibility_service" />
+        </service>
+
         <!-- 全自动记账的常驻状态：前台服务，只负责「运行中 / 已被系统关闭」的可观测性
              与进程优先级，不采集任何数据；关掉总闸或切到半自动即停止 -->
         <service
@@ -173,12 +192,52 @@
             </intent-filter>
         </receiver>
 
+        <!-- 记账提醒闹钟到点 / 闹钟被系统清掉后重排（开机、覆盖安装、改时间或时区）。
+             非 exported：只由本应用的 PendingIntent 与系统广播触发 -->
+        <receiver
+            android:name=".reminder.ReminderAlarmReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+            </intent-filter>
+        </receiver>
+
+        <!-- 09:00 预算巡检闹钟：到点后台跑一遍全部预算，不依赖打开应用 -->
+        <receiver
+            android:name=".budget.BudgetAlarmReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+            </intent-filter>
+        </receiver>
+
+        <!-- 09:05 周期记账检查闹钟：到期规则在后台落库并通知，不再等下次打开应用 -->
+        <receiver
+            android:name=".recurring.RecurringAlarmReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+            </intent-filter>
+        </receiver>
+
         <!-- 通知动作（记一笔 / 忽略）的接收端；应用进程被杀时也能收到 -->
         <receiver
             android:name=".accessibility.PaymentActionReceiver"
             android:exported="false" />
 
-        <!-- 超级岛大岛「确认记账」按钮：点击直接把识屏识别结果入账（不回应用） -->
+        <!-- 识屏 / 全自动结果通知与大岛的「保存」「忽略」按钮：保存直接入账、忽略丢草稿（不回应用） -->
         <receiver
             android:name=".accessibility.BillConfirmReceiver"
             android:exported="false" />

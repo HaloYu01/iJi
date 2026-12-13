@@ -1,6 +1,7 @@
 package com.iji.app.ui.ai
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -9,10 +10,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -22,7 +24,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -31,12 +35,17 @@ import com.iji.app.ai.AiPromptKind
 import com.iji.app.ui.components.IjiFormCard
 import com.iji.app.ui.components.IjiFormDivider
 import com.iji.app.ui.components.IjiSwitchRow
-import com.iji.app.ui.components.IjiTextAction
+import com.iji.app.ui.components.ijiSwitchColors
 import com.iji.app.ui.components.ijiTopBarContentPadding
+import com.iji.app.ui.components.ijiPageBottomPadding
 import com.iji.app.ui.mine.MineSubPage
+import com.iji.app.ui.theme.IjiIconSize
 import com.iji.app.ui.theme.LocalDimens
 import com.iji.app.ui.theme.TextSecondary
 import top.yukonga.miuix.kmp.basic.SmallTitle
+import top.yukonga.miuix.kmp.basic.Switch
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.extended.ChevronForward
 
 /**
  * AI 记账：AI 的**配置与开关**收口页。
@@ -60,6 +69,11 @@ fun AiBookkeepingScreen(
     onNavigatePrompts: () -> Unit,
 ) {
     val ctx = LocalContext.current
+
+    // 本页所有行标题/摘要的统一口径（与设置行一致）：标题 17sp Medium、摘要 14sp。
+    // 开关行经 IjiSwitchRow 的 titleStyle/descStyle 传入，别在调用点散写 copy
+    val rowTitleStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp, fontWeight = FontWeight.Medium)
+    val rowDescStyle = MaterialTheme.typography.bodyMedium
 
     var aiReady by remember { mutableStateOf(AiConfig.aiReady(ctx)) }
     var aiEnabled by remember { mutableStateOf(AiConfig.isEnabled(ctx)) }
@@ -105,7 +119,7 @@ fun AiBookkeepingScreen(
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = LocalDimens.current.screenPadding)
-                .padding(top = ijiTopBarContentPadding(), bottom = 24.dp),
+                .padding(top = ijiTopBarContentPadding(), bottom = ijiPageBottomPadding(24.dp)),
             // 组间距与设置页一致；标题→卡片由 SmallTitle 自己给 10dp，不再叠加在这里
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -119,12 +133,13 @@ fun AiBookkeepingScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(Modifier.weight(1f)) {
-                            Text("AI 识别", style = MaterialTheme.typography.bodyLarge)
+                            Text("AI 识别", style = rowTitleStyle)
                             Spacer(Modifier.height(2.dp))
-                            Text(statusText, fontSize = 12.sp, color = TextSecondary)
+                            Text(statusText, style = rowDescStyle, color = TextSecondary)
                         }
                         Switch(
                             checked = aiEnabled,
+                            colors = ijiSwitchColors(),
                             onCheckedChange = { on ->
                                 aiEnabled = on
                                 AiConfig.setEnabled(ctx, on)
@@ -139,21 +154,34 @@ fun AiBookkeepingScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                            .clickable { configExpanded = !configExpanded }
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("服务配置", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                        IjiTextAction(
-                            text = if (configExpanded) "收起" else "展开",
-                            compact = true,
-                            onClick = { configExpanded = !configExpanded },
+                        Text("服务配置", style = rowTitleStyle, modifier = Modifier.weight(1f))
+                        Icon(
+                            MiuixIcons.ChevronForward,
+                            contentDescription = if (configExpanded) "收起服务配置" else "展开服务配置",
+                            tint = TextSecondary,
+                            modifier = Modifier
+                                .padding(start = 8.dp)
+                                .size(IjiIconSize.Inline)
+                                .rotate(if (configExpanded) 90f else 0f),
                         )
                     }
                 }
             }
 
             AnimatedVisibility(visible = configExpanded) {
-                AiServiceSection(context = ctx)
+                AiServiceSection(
+                    context = ctx,
+                    // 配置改动即时落盘（引导页同款口径）：状态卡的 aiReady / 状态文字跟着刷新，
+                    // 填完 Key 不必退出重进，AI 功能子开关的禁用态立刻跟着解禁
+                    onConfigChanged = {
+                        aiReady = AiConfig.aiReady(ctx)
+                        useAi = AiConfig.parseMode(ctx) == AiConfig.MODE_AI
+                    },
+                )
             }
 
             // ── 2. AI 功能 ──
@@ -174,6 +202,8 @@ fun AiBookkeepingScreen(
                         checked = useAi,
                         onCheckedChange = { toggleUseAi(it) },
                         enabled = aiReady,
+                        titleStyle = rowTitleStyle,
+                        descStyle = rowDescStyle,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                     )
                     IjiFormDivider()
@@ -190,6 +220,8 @@ fun AiBookkeepingScreen(
                             AiConfig.setVisionEnabled(ctx, on)
                         },
                         enabled = aiReady,
+                        titleStyle = rowTitleStyle,
+                        descStyle = rowDescStyle,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                     )
                     IjiFormDivider()
@@ -202,6 +234,8 @@ fun AiBookkeepingScreen(
                             AiConfig.setCategoryEnabled(ctx, on)
                         },
                         enabled = aiReady,
+                        titleStyle = rowTitleStyle,
+                        descStyle = rowDescStyle,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                     )
                     IjiFormDivider()
@@ -214,25 +248,35 @@ fun AiBookkeepingScreen(
                             AiConfig.setAccountEnabled(ctx, on)
                         },
                         enabled = aiReady,
+                        titleStyle = rowTitleStyle,
+                        descStyle = rowDescStyle,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                     )
                     IjiFormDivider()
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                            .clickable(onClick = onNavigatePrompts)
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(Modifier.weight(1f)) {
-                            Text("提示词与识别规则", style = MaterialTheme.typography.bodyMedium)
+                            Text("提示词与识别规则", style = rowTitleStyle)
                             Spacer(Modifier.height(2.dp))
                             Text(
                                 "AI 提示词 ${AiPromptKind.entries.size} 类 · 本地识别规则",
-                                fontSize = 12.sp,
+                                style = rowDescStyle,
                                 color = TextSecondary,
                             )
                         }
-                        IjiTextAction(text = "编辑", compact = true, onClick = onNavigatePrompts)
+                        Icon(
+                            MiuixIcons.ChevronForward,
+                            contentDescription = null,
+                            tint = TextSecondary,
+                            modifier = Modifier
+                                .padding(start = 8.dp)
+                                .size(IjiIconSize.Inline),
+                        )
                     }
                 }
             }

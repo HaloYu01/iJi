@@ -48,10 +48,10 @@ fun TransactionRow(
     leadingContent: @Composable (() -> Unit)? = null,
     subtitle: String = "",
     /**
-     * 分类标题的字重。默认 SemiBold（账本页 / 账户详情页的原样式）；
-     * 日历页要求更轻一档，所以开放成参数。**只影响分类标题**，不影响金额、副行、标签胶囊。
+     * 分类标题的字重。默认 Medium（Nexio 列表行标题口径）；需要更重的页面开放成参数。
+     * **只影响分类标题**，不影响金额、副行、标签胶囊。
      */
-    titleFontWeight: FontWeight = FontWeight.SemiBold,
+    titleFontWeight: FontWeight = FontWeight.Medium,
     showAccountUnderAmount: Boolean = false,
     amountOverrideCents: Long? = null,
     /**
@@ -106,6 +106,10 @@ fun TransactionRow(
                 if (excluded) billBadge("不计入", MiuixPrimary, bgAlpha = 0.12f)
                 if (tx.reimburse) billBadge("报销", IncomeGreen)
                 if (tx.discountCents > 0L) billBadge("惠" + formatMoney(tx.discountCents), DiscountGold, bgAlpha = 0.16f)
+                // 转账手续费：额外扣的钱单独立标，不标会被当成转多了（手续费扣转出账户）
+                if (tx.type == TransactionType.TRANSFER && tx.feeCents > 0L) {
+                    billBadge("费" + formatMoney(tx.feeCents), MiuixPrimary, bgAlpha = 0.12f)
+                }
                 // 负数支出 = 退款/红字冲销：不标会被当成记错账
                 if (tx.type == TransactionType.EXPENSE && tx.amountCents < 0L) billBadge("退款", IncomeGreen)
                 if (tx.type == TransactionType.EXPENSE && tx.refundedCents > 0L) {
@@ -208,7 +212,7 @@ fun TransactionRow(
                     // 统一带符号格式化，别处再拼 "-" 会把负数输出成 `--¥25.00`
                     formatSignedMoney(tx.type, displayCents),
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.Medium,
                     color = amountColor,
                 )
             }

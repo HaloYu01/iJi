@@ -1,6 +1,5 @@
 package com.iji.app.ui.mine
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,11 +10,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -32,596 +33,419 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.compose.ui.unit.sp
 import com.iji.app.MainViewModel
 import com.iji.app.backup.AutoBackupScheduler
-import com.iji.app.backup.BackupManager
 import com.iji.app.backup.CloudBackupManager
-import com.iji.app.backup.WebDavClient
 import com.iji.app.data.repository.SettingsRepository
-import com.iji.app.ui.components.ChoiceRow
 import com.iji.app.ui.components.IjiDialog
-import com.iji.app.ui.components.IjiTextAction
+import com.iji.app.ui.components.IjiSettingSwitch
+import com.iji.app.ui.components.glassBackdropRecord
+import com.iji.app.ui.components.rememberGlassBackdrop
+import com.iji.app.ui.components.IjiSettingValue
+import com.iji.app.ui.components.IjiSettingsRow
+import com.iji.app.ui.components.IjiSettingsSection
+import com.iji.app.ui.components.LocalSnackbarController
 import com.iji.app.ui.components.WheelOptionDialog
 import com.iji.app.ui.components.ijiTopBarContentPadding
+import com.iji.app.ui.components.ijiPageBottomPadding
+import com.iji.app.ui.components.topbar.LiquidTopBarButton
+import com.iji.app.ui.components.topbar.LiquidTopBarButtonSize
 import com.iji.app.ui.theme.AppleRed
 import com.iji.app.ui.theme.IncomeGreen
 import com.iji.app.ui.theme.LocalDimens
 import com.iji.app.ui.theme.MiuixPrimary
 import com.iji.app.ui.theme.Radius
 import com.iji.app.ui.theme.TextSecondary
+import com.iji.app.ui.util.sharedMainViewModel
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.extended.Ok
+import top.yukonga.miuix.kmp.icon.extended.Play
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import top.yukonga.miuix.kmp.basic.Switch
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.ChevronForward
-import com.iji.app.ui.util.sharedMainViewModel
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
- * 网盘备份（WebDAV）独立页。
+ * WebDAV 云同步页（对齐 NexioSchedule WebDavSettingsScreen，2026-12-01 重构）。
  *
- * 从「数据与备份」页拆出来：连接配置 + 备份目标 + 备份内容 + 上传 + 恢复列表（含删除远端备份）+ 自动备份，
- * 六块内容放在一个面板里滚动体验太差（要滚到底才能看到"从网盘恢复"），所以单开一页。
- *
- * 现在「每日自动备份」只出现在这里，语义也统一了：它做的是
- * **本机加密备份 + 上传网盘**，没有网盘就失去意义，因此未配置时开关禁用。
+ * 本页只管服务器配置与状态：备份、上传与恢复都在「备份与同步」页完成。
+ * - 配置即保存（参考项目同款，改动立即生效，无需「保存」按钮）；
+ * - 顶栏「测试连接」真实发一次 PROPFIND，结果就地显示（错误红字）；
+ * - 底部「立即恢复」取云端最新一份，先解析预览再确认还原；
+ * - 远端备份清单不再重复列出：它与本机备份合并展示在「备份与同步」页的备份历史里。
  */
 @Composable
 fun CloudBackupScreen(
     onBack: () -> Unit,
-    /** 恢复完成后的回调（页面自己就地报结果，这里只用于外层刷新状态） */
-    onRestored: () -> Unit = {},
     viewModel: MainViewModel = sharedMainViewModel(),
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val snackbar = LocalSnackbarController.current
 
-    var configured by remember { mutableStateOf(false) }
-    var type by remember { mutableStateOf(CloudBackupManager.TYPE_JIANGUO) }
+    // ── 服务器配置（表单即事实源，改动自动保存） ──
     var url by remember { mutableStateOf("") }
     var dir by remember { mutableStateOf("") }
     var user by remember { mutableStateOf("") }
     var pass by remember { mutableStateOf("") }
-    var editing by remember { mutableStateOf(true) }
-    var content by remember { mutableStateOf(CloudBackupManager.Content.FULL) }
-    var busy by remember { mutableStateOf(false) }
-    var message by remember { mutableStateOf<String?>(null) }
-    var messageOk by remember { mutableStateOf(false) }
+    var legacyType by remember { mutableStateOf(CloudBackupManager.TYPE_JIANGUO) }
+    var initialized by remember { mutableStateOf(false) }
 
-    var remoteFiles by remember { mutableStateOf<List<WebDavClient.RemoteFile>>(emptyList()) }
-    var remoteBusy by remember { mutableStateOf(false) }
-    var pendingRestore by remember { mutableStateOf<WebDavClient.RemoteFile?>(null) }
-    var pendingDelete by remember { mutableStateOf<WebDavClient.RemoteFile?>(null) }
+    // ── 状态信息 ──
+    var statusText by remember { mutableStateOf("") }
+    var statusIsError by remember { mutableStateOf(false) }
+    var testing by remember { mutableStateOf(false) }
+    var connected by remember { mutableStateOf(false) }
+    var lastUploadAt by remember { mutableStateOf(0L) }
 
+    // ── 立即恢复 ──
+    var loadingCloud by remember { mutableStateOf(false) }
+    var restoring by remember { mutableStateOf(false) }
+    var pendingRestore by remember { mutableStateOf<PendingImport?>(null) }
+
+    // ── 自动备份 ──
     var autoOn by remember { mutableStateOf(AutoBackupScheduler.isEnabled(context)) }
     var hour by remember { mutableIntStateOf(AutoBackupScheduler.hour(context)) }
     var showHourPicker by remember { mutableStateOf(false) }
 
-    val userFocus = remember { FocusRequester() }
+    var showClearConfirm by remember { mutableStateOf(false) }
 
-    fun saveConfig(): Boolean {
-        if (url.isBlank() || user.isBlank() || pass.isBlank()) return false
-        CloudBackupManager.save(
-            context,
-            CloudBackupManager.Config(type = type, url = url, user = user, pass = pass, dir = dir),
-        )
-        configured = true
-        return true
-    }
+    val configReady = url.isNotBlank() && user.isNotBlank() && pass.isNotBlank()
 
-    fun loadRemote() {
-        remoteBusy = true
-        scope.launch {
-            CloudBackupManager.listRemote(context)
-                .onSuccess {
-                    remoteFiles = it
-                    if (it.isEmpty()) {
-                        messageOk = true
-                        message = "当前目录下还没有备份，先点上面的「上传到网盘」。"
-                    }
-                }
-                .onFailure {
-                    messageOk = false
-                    message = it.message ?: "读取网盘目录失败"
-                }
-            remoteBusy = false
-        }
-    }
-
-    /** 网盘操作统一入口：先落配置，再执行；结果就地显示，不弹二次确认 */
-    fun run(successText: (String) -> String, block: suspend () -> Result<String>) {
-        if (!saveConfig()) {
-            messageOk = false
-            message = "请先填写服务器地址、账号与应用密码"
-            return
-        }
-        busy = true
-        message = null
-        scope.launch {
-            block()
-                .onSuccess {
-                    messageOk = true
-                    message = successText(it)
-                    loadRemote()
-                }
-                .onFailure {
-                    messageOk = false
-                    message = it.message ?: "操作失败"
-                }
-            busy = false
-        }
-    }
-
-    // 首帧回填已保存配置；已配置就顺手拉一次远端列表，免得用户还要点「刷新」
     LaunchedEffect(Unit) {
         val cfg = withContext(Dispatchers.IO) { CloudBackupManager.load(context) }
-        type = cfg.type
+        legacyType = cfg.type
         url = cfg.url
         dir = cfg.dir
         user = cfg.user
         pass = cfg.pass
-        configured = cfg.complete
-        editing = !cfg.complete
-        if (cfg.complete) loadRemote()
+        lastUploadAt = CloudBackupManager.lastUploadAt(context)
+        initialized = true
     }
 
-    MineSubPage(title = "网盘备份", onBack = onBack) {
+    // 配置即保存：与参考项目一致，输入即生效（initialized 防止首帧空表单覆盖已有配置）
+    LaunchedEffect(initialized, url, dir, user, pass) {
+        if (initialized) {
+            CloudBackupManager.save(
+                context,
+                CloudBackupManager.Config(type = legacyType, url = url, user = user, pass = pass, dir = dir),
+            )
+        }
+    }
+
+    fun testConnection() {
+        if (testing) return
+        testing = true
+        statusText = ""
+        connected = false
+        scope.launch {
+            CloudBackupManager.save(
+                context,
+                CloudBackupManager.Config(type = legacyType, url = url, user = user, pass = pass, dir = dir),
+            )
+            CloudBackupManager.testConnection(context)
+                .onSuccess {
+                    statusText = it
+                    statusIsError = false
+                    connected = true
+                }
+                .onFailure {
+                    statusText = it.message ?: "连接失败"
+                    statusIsError = true
+                    connected = false
+                }
+            testing = false
+        }
+    }
+
+    /** 取云端最新一份，先下载解析出预览，确认后才真正还原 */
+    fun restoreLatest() {
+        if (loadingCloud || restoring || !configReady) return
+        loadingCloud = true
+        statusText = ""
+        statusIsError = false
+        scope.launch {
+            val backups = CloudBackupManager.listRemote(context).getOrNull()
+            if (backups == null) {
+                loadingCloud = false
+                statusText = "读取云端备份失败"
+                statusIsError = true
+                snackbar.show("读取云端备份失败：请检查网络与服务器配置")
+                return@launch
+            }
+            val latest = backups.maxByOrNull { cloudStampOf(it.name) }
+            if (latest == null) {
+                loadingCloud = false
+                snackbar.show("云端没有备份文件")
+                return@launch
+            }
+            val parsed = withContext(Dispatchers.IO) {
+                runCatching {
+                    val snapshot = CloudBackupManager.downloadSnapshot(context, latest).getOrThrow()
+                    describeImport(snapshot)
+                }
+            }
+            loadingCloud = false
+            parsed.fold(
+                onSuccess = { pendingRestore = it.copy(source = latest.name) },
+                onFailure = { snackbar.show("无法识别备份文件：${it.message ?: "格式错误"}") },
+            )
+        }
+    }
+
+    fun confirmRestore() {
+        val item = pendingRestore ?: return
+        pendingRestore = null
+        restoring = true
+        scope.launch {
+            val summary = executeRestoreImport(context, viewModel, item)
+            restoring = false
+            lastUploadAt = CloudBackupManager.lastUploadAt(context)
+            statusText = summary
+            statusIsError = false
+            snackbar.show(summary)
+        }
+    }
+
+    MineSubPage(
+        title = "WebDAV 云同步",
+        onBack = onBack,
+        // Nexio 同款顶栏图标：未连接 = 播放三角（发起测试），已连接 = 绿色对勾；测试中转圈禁点
+        endAction = { backdropAlpha, shadowAlpha ->
+            if (testing) {
+                Box(
+                    modifier = Modifier.size(LiquidTopBarButtonSize),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        color = MiuixPrimary,
+                        strokeWidth = 2.dp,
+                    )
+                }
+            } else {
+                LiquidTopBarButton(
+                    onClick = { testConnection() },
+                    icon = if (connected) MiuixIcons.Ok else MiuixIcons.Play,
+                    contentDescription = if (connected) "已连接" else "测试连接",
+                    backdrop = LocalSubPageTopBarBackdrop.current,
+                    backdropAlpha = backdropAlpha,
+                    shadowAlpha = shadowAlpha,
+                    iconTint = if (connected) IncomeGreen else Color.Unspecified,
+                )
+            }
+        },
+    ) {
+        // 悬浮按钮钉在底部、列表铺满整页：列表底部留出按钮高度，滚到底也不会被按钮盖住；
+        // 玻璃采样只录内容列（不含按钮），按钮在页面里随转场滑入滑出
+        val contentGlass = rememberGlassBackdrop()
+        Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .fillMaxSize()
+                .glassBackdropRecord(contentGlass),
             contentPadding = PaddingValues(
                 start = LocalDimens.current.screenPadding,
                 end = LocalDimens.current.screenPadding,
                 top = ijiTopBarContentPadding(),
-                bottom = 32.dp,
+                bottom = ijiPageBottomPadding(88.dp),
             ),
             verticalArrangement = Arrangement.spacedBy(LocalDimens.current.cardGap),
         ) {
             item { Spacer(Modifier.height(8.dp)) }
 
-            // ── 状态 ──
-            item {
-                PanelCard {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                if (configured) "已连接网盘" else "未配置网盘",
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.SemiBold,
-                                color = if (configured) MaterialTheme.colorScheme.onSurface else AppleRed,
-                            )
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                if (configured) {
-                                    CloudBackupManager.Config(type, url, user, pass, dir).displayTarget
-                                } else {
-                                    "填好地址与账号后即可上传加密备份"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondary,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        if (configured && !editing) {
-                            IjiTextAction(
-                                text = "修改",
-                                onClick = { editing = true },
-                                color = MiuixPrimary,
-                                compact = true,
-                                style = MaterialTheme.typography.bodyMedium,
-                            )
-                        }
-                    }
+            // ── 服务器配置 ──
+            item(key = "config") {
+                IjiSettingsSection(title = "服务器配置") {
+                    WebDavInputRow(
+                        label = "服务器地址",
+                        value = url,
+                        onValueChange = { url = it },
+                        hint = CloudBackupManager.JIANGUO_URL,
+                    )
+                    WebDavInputRow(
+                        label = "备份路径",
+                        value = dir,
+                        onValueChange = { dir = it },
+                        hint = "留空=根目录",
+                    )
+                    WebDavInputRow(
+                        label = "用户名",
+                        value = user,
+                        onValueChange = { user = it },
+                        hint = "必填",
+                    )
+                    WebDavInputRow(
+                        label = "应用密码",
+                        value = pass,
+                        onValueChange = { pass = it },
+                        hint = "必填",
+                        masked = true,
+                    )
                 }
             }
 
-            // ── 连接配置（已配置时收起） ──
-            if (editing || !configured) {
-                item {
-                    PanelCard {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            listOf(CloudBackupManager.TYPE_JIANGUO, CloudBackupManager.TYPE_GENERIC).forEach { t ->
-                                ChoiceChip(text = t, selected = type == t) {
-                                    type = t
-                                    if (t == CloudBackupManager.TYPE_JIANGUO && url.isBlank()) {
-                                        url = CloudBackupManager.JIANGUO_URL
-                                    }
-                                }
-                                Spacer(Modifier.width(8.dp))
-                            }
-                        }
-                        Spacer(Modifier.height(10.dp))
-                        top.yukonga.miuix.kmp.basic.TextField(
-                            value = url,
-                            onValueChange = { url = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            label = "服务器地址（WebDAV 目录）",
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        top.yukonga.miuix.kmp.basic.TextField(
-                            value = dir,
-                            onValueChange = { dir = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            label = "备份子目录（可留空，需已存在）",
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        top.yukonga.miuix.kmp.basic.TextField(
-                            value = user,
-                            onValueChange = { user = it },
-                            modifier = Modifier.fillMaxWidth().focusRequester(userFocus),
-                            label = "账号 / 邮箱",
-                        )
-                        Spacer(Modifier.height(10.dp))
-                        top.yukonga.miuix.kmp.basic.TextField(
-                            value = pass,
-                            onValueChange = { pass = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            label = "应用密码（不是登录密码）",
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                        )
-                        Spacer(Modifier.height(12.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            PillButton("保存配置", enabled = !busy) {
-                                val ok = saveConfig()
-                                messageOk = ok
-                                message = if (ok) "配置已保存" else "请填写地址、账号与应用密码"
-                                if (ok) {
-                                    editing = false
-                                    loadRemote()
-                                }
-                            }
-                            PillButton("测试连接", enabled = !busy) {
-                                run({ "连接成功：$it" }) { CloudBackupManager.testConnection(context) }
-                            }
-                            if (configured) {
-                                PillButton("取消", enabled = !busy) { editing = false }
-                            }
-                        }
+            // ── 状态信息 ──
+            item(key = "status") {
+                SurfaceCard {
+                    Text(
+                        text = if (!configReady) "请先配置服务器信息" else statusText.ifBlank { "暂无操作记录" },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (statusIsError && statusText.isNotBlank()) AppleRed else TextSecondary,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = if (!configReady) {
+                            "配置后即可使用云同步功能"
+                        } else {
+                            lastSyncText(lastUploadAt).ifBlank { "从未操作" }
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary,
+                    )
+                    if (configReady) {
                         Spacer(Modifier.height(8.dp))
-                        Text(
-                            "坚果云：地址填 ${CloudBackupManager.JIANGUO_URL}，密码在「账户信息 → 安全选项」里生成应用密码。" +
-                                "备份先在本机 AES 加密再上传，网盘上只有密文。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary,
-                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(Radius.lg))
+                                .clickable { showClearConfirm = true }
+                                .padding(vertical = 8.dp),
+                        ) {
+                            Text(
+                                "清除网盘配置",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = AppleRed,
+                            )
+                        }
                     }
                 }
             }
 
-            // ── 备份内容 + 上传 ──
-            item {
-                SectionLabel("备份内容")
-            }
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    CloudBackupManager.Content.entries.forEach { option ->
-                        ChoiceRow(
-                            selected = content == option,
-                            title = option.label,
-                            subtitle = if (option == CloudBackupManager.Content.FULL) {
-                                "含全部流水，体积随账单增长"
-                            } else {
-                                "不含流水，只搬分类/账户/预算等设置"
+            // ── 自动备份（每日本机加密备份 + 上传，iji 特有） ──
+            item(key = "auto") {
+                IjiSettingsSection(title = "自动备份") {
+                    IjiSettingsRow(
+                        title = "每天自动上传",
+                        subtitle = when {
+                            !configReady -> "先配置网盘，开启后才会生效"
+                            autoOn -> "每天 ${hour.toString().padStart(2, '0')}:00 上传（本机同时留一份）"
+                            else -> "关闭后只能手动备份"
+                        },
+                    ) {
+                        IjiSettingSwitch(
+                            checked = autoOn && configReady,
+                            onCheckedChange = { on ->
+                                if (configReady) {
+                                    autoOn = on
+                                    SettingsRepository.setBoolean(context, AutoBackupScheduler.KEY_ENABLED, on)
+                                    AutoBackupScheduler.sync(context)
+                                }
                             },
-                        ) { content = option }
+                        )
+                    }
+                    if (configReady) {
+                        IjiSettingsRow(
+                            title = "备份时间",
+                            onClick = { showHourPicker = true },
+                        ) { IjiSettingValue("${hour.toString().padStart(2, '0')}:00") }
                     }
                 }
             }
-            item {
-                PrimaryButton(
-                    text = when {
-                        busy -> "处理中…"
-                        content == CloudBackupManager.Content.FULL -> "上传全量备份"
-                        else -> "上传仅配置备份"
-                    },
-                    enabled = !busy,
-                ) { run({ "已上传：$it" }) { CloudBackupManager.uploadNow(context, content) } }
-            }
-            item {
-                Text(
-                    "上传成功后会清理网盘上的旧备份：全量与仅配置各保留最近 " +
-                        "${CloudBackupManager.KEEP_COUNT} 份，更旧的自动删除。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary,
-                    modifier = Modifier.padding(horizontal = 4.dp),
+
+            // ── 使用提示 ──
+            item(key = "tips") {
+                InfoCard(
+                    title = "关联坚果云步骤：",
+                    detail = "① 注册并登录坚果云\n② 前往「账户信息 → 安全选项」添加应用密码\n③ 将应用密码填入上方「应用密码」，地址保持默认",
                 )
             }
 
-            // ── 结果反馈（就地显示，成功绿 / 失败红） ──
-            message?.let { text ->
-                item {
-                    Text(
-                        text,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (messageOk) IncomeGreen else AppleRed,
-                        modifier = Modifier.padding(horizontal = 4.dp),
-                    )
-                }
+            // ── 备份与恢复说明 ──
+            item(key = "notes") {
+                InfoCard(
+                    title = "备份与恢复说明",
+                    detail = "本页只配置服务器。备份、上传与恢复都在「备份与同步」页完成，在那里可以选择备份到本机、云端或两者。" +
+                        "备份先在本机加密再上传，网盘上只保存密文；上传成功后每类备份保留最近 ${CloudBackupManager.KEEP_COUNT} 份，更旧的自动删除。",
+                )
             }
+        }
 
-            // ── 从网盘恢复 ──
-            item { Spacer(Modifier.height(4.dp)) }
-            item {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    SectionLabel("从网盘恢复", modifier = Modifier.weight(1f))
-                    IjiTextAction(
-                        text = if (remoteBusy) "读取中…" else "刷新",
-                        onClick = { if (!remoteBusy && configured) loadRemote() },
-                        color = if (configured) MiuixPrimary else TextSecondary,
-                        compact = true,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-            }
-            if (remoteBusy && remoteFiles.isEmpty()) {
-                item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                        Spacer(Modifier.width(10.dp))
-                        Text("正在读取网盘目录…", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                    }
-                }
-            } else if (remoteFiles.isEmpty()) {
-                item {
-                    Text(
-                        if (!configured) "配置好网盘后，这里会列出可恢复的备份。" else "当前目录下还没有备份文件。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary,
-                        modifier = Modifier.padding(horizontal = 4.dp),
-                    )
-                }
-            } else {
-                items(remoteFiles.size) { index ->
-                    val file = remoteFiles[index]
-                    PanelCard {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { if (!busy) pendingRestore = file }
-                                .padding(vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(file.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1)
-                                Text(
-                                    buildString {
-                                        append("%.1f KB".format(file.sizeBytes / 1024f))
-                                        if (file.lastModified.isNotBlank()) append(" · ${file.lastModified}")
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = TextSecondary,
-                                    maxLines = 1,
-                                )
-                            }
-                            Text("恢复", color = MiuixPrimary, style = MaterialTheme.typography.bodyMedium)
-                            Spacer(Modifier.width(12.dp))
-                            IjiTextAction(
-                                text = "删除",
-                                compact = true,
-                                color = AppleRed,
-                                style = MaterialTheme.typography.bodySmall,
-                                onClick = { if (!busy) pendingDelete = file },
-                            )
-                        }
-                    }
-                }
-            }
-
-            // ── 自动备份（只服务网盘） ──
-            item { Spacer(Modifier.height(4.dp)) }
-            item {
-                SectionLabel("自动备份")
-            }
-            item {
-                PanelCard {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("每天自动上传", style = MaterialTheme.typography.bodyLarge)
-                            Text(
-                                when {
-                                    !configured -> "先配置网盘，开启后才会生效"
-                                    autoOn -> "每天 ${hour.toString().padStart(2, '0')}:00 上传（本机同时留一份）"
-                                    else -> "关闭后只能手动上传"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondary,
-                            )
-                        }
-                        Switch(
-                            checked = autoOn && configured,
-                            enabled = configured,
-                            onCheckedChange = { on ->
-                                autoOn = on
-                                SettingsRepository.setBoolean(context, AutoBackupScheduler.KEY_ENABLED, on)
-                                AutoBackupScheduler.sync(context)
-                            },
-                        )
-                    }
-                    if (configured) {
-                        Spacer(Modifier.height(8.dp))
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(Radius.lg))
-                                .clickable { showHourPicker = true }
-                                .padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                "备份时间 ${hour.toString().padStart(2, '0')}:00",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MiuixPrimary,
-                            )
-                            Icon(
-                                MiuixIcons.ChevronForward,
-                                contentDescription = null,
-                                tint = MiuixPrimary,
-                                modifier = Modifier.size(14.dp),
-                            )
-                        }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(Radius.lg))
-                                .clickable(enabled = !busy) {
-                                    scope.launch {
-                                        busy = true
-                                        val local = BackupManager.writeAutoBackup(context)
-                                        val remote = CloudBackupManager.uploadNow(context, content)
-                                        busy = false
-                                        messageOk = local && remote.isSuccess
-                                        message = when {
-                                            !local -> "本机备份失败：请检查存储空间"
-                                            else -> remote.fold(
-                                                onSuccess = { "已备份：本机一份 + 网盘 $it" },
-                                                onFailure = { "本机已备份，但上传失败：${it.message}" },
-                                            )
-                                        }
-                                        if (remote.isSuccess) loadRemote()
-                                    }
-                                }
-                                .padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                "立即备份一次",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MiuixPrimary,
-                            )
-                        }
-                    }
-                }
-            }
-
-            // ── 清除配置 ──
-            if (configured) {
-                item {
-                    Text(
-                        "清除网盘配置",
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(Radius.lg))
-                            .clickable {
-                                CloudBackupManager.clear(context)
-                                configured = false
-                                editing = true
-                                url = ""
-                                dir = ""
-                                user = ""
-                                pass = ""
-                                remoteFiles = emptyList()
-                                autoOn = false
-                                SettingsRepository.setBoolean(context, AutoBackupScheduler.KEY_ENABLED, false)
-                                AutoBackupScheduler.sync(context)
-                                messageOk = true
-                                message = "已清除配置，自动备份已关闭"
-                            }
-                            .padding(vertical = 10.dp),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = AppleRed,
-                    )
-                }
-            }
-
-            item { Spacer(Modifier.height(24.dp)) }
+        val busy = when {
+            restoring -> "恢复中…"
+            loadingCloud -> "读取备份…"
+            else -> null
+        }
+        BackupFloatingButton(
+            text = busy ?: "立即恢复",
+            enabled = configReady && !loadingCloud && !restoring && !testing,
+            onClick = { restoreLatest() },
+            backdrop = contentGlass.backdrop,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = LocalDimens.current.screenPadding)
+                .navigationBarsPadding()
+                .padding(bottom = 10.dp),
+        )
         }
     }
 
-    // 恢复确认
+    // ── 恢复确认：把"从哪来、包含什么、会怎么合并"讲清楚 ──
+    val restoreItem = pendingRestore
     IjiDialog(
-        show = pendingRestore != null,
+        show = restoreItem != null,
         onDismissRequest = { pendingRestore = null },
-        title = "从网盘恢复",
-        summary = "会下载并解密这份备份，然后合并还原到本机（配置同名跳过，流水追加）。",
-        confirmText = "恢复",
-        confirmEnabled = !busy,
+        title = "恢复备份",
+        summary = restoreItem?.let {
+            "「${it.source}」\n${it.detail}\n配置按「合并」还原（同名跳过，不覆盖本机数据）；流水一律追加，同一笔可能重复。"
+        }.orEmpty(),
+        confirmText = "确定恢复",
         onConfirm = {
-            val file = pendingRestore ?: return@IjiDialog
-            pendingRestore = null
-            busy = true
-            scope.launch {
-                CloudBackupManager.downloadSnapshot(context, file)
-                    .onSuccess { snapshot ->
-                        val summary = runCatching {
-                            // 配置合并还原 + 流水追加，和本机备份恢复共用同一套逻辑
-                            BackupManager.restoreSnapshot(context, snapshot) { arrayText ->
-                                var ok = 0
-                                var bad = 0
-                                viewModel.importBackupJson(arrayText) { o, b ->
-                                    ok = o
-                                    bad = b
-                                }
-                                ok to bad
-                            }
-                        }.getOrFailMessage()
-                        messageOk = true
-                        message = "已从网盘恢复：$summary"
-                        onRestored()
-                    }
-                    .onFailure {
-                        messageOk = false
-                        message = it.message ?: "恢复失败"
-                    }
-                busy = false
-            }
+            if (restoreItem != null) confirmRestore()
         },
-    ) {
-        Text(
-            "文件：${pendingRestore?.name.orEmpty()}",
-            style = MaterialTheme.typography.bodyMedium,
-        )
-    }
+    )
 
-    // 删除网盘备份：破坏性操作，先说清结果和影响
+    // ── 清除配置：破坏性操作，先说清影响 ──
     IjiDialog(
-        show = pendingDelete != null,
-        onDismissRequest = { pendingDelete = null },
-        title = "删除网盘备份",
-        summary = "会从网盘永久删除这一份，之后无法再用它恢复；本机数据和本机备份不受影响。",
-        confirmText = "删除",
+        show = showClearConfirm,
+        onDismissRequest = { showClearConfirm = false },
+        title = "清除网盘配置",
+        summary = "将删除服务器地址、账号与应用密码，并关闭自动备份；网盘上已上传的备份不受影响。",
+        confirmText = "清除",
         confirmColor = AppleRed,
-        confirmEnabled = !busy,
         onConfirm = {
-            val file = pendingDelete ?: return@IjiDialog
-            pendingDelete = null
-            busy = true
-            message = null
-            scope.launch {
-                CloudBackupManager.deleteRemote(context, file)
-                    .onSuccess {
-                        val remaining = remoteFiles.filter { it.url != file.url }
-                        remoteFiles = remaining
-                        // 删光了就撤掉「网盘已备份」记录，状态卡才不会谎报
-                        if (remaining.isEmpty()) CloudBackupManager.clearUploadRecord(context)
-                        messageOk = true
-                        message = "已删除网盘备份：${file.name}"
-                    }
-                    .onFailure {
-                        messageOk = false
-                        message = it.message ?: "删除失败"
-                    }
-                busy = false
-            }
+            showClearConfirm = false
+            CloudBackupManager.clear(context)
+            url = CloudBackupManager.JIANGUO_URL
+            dir = ""
+            user = ""
+            pass = ""
+            connected = false
+            statusText = ""
+            statusIsError = false
+            autoOn = false
+            SettingsRepository.setBoolean(context, AutoBackupScheduler.KEY_ENABLED, false)
+            AutoBackupScheduler.sync(context)
+            snackbar.show("已清除网盘配置，自动备份已关闭")
         },
-    ) {
-        Text(
-            "文件：${pendingDelete?.name.orEmpty()}",
-            style = MaterialTheme.typography.bodyMedium,
-        )
-    }
+    )
 
-    // 时间选择
     WheelOptionDialog(
         show = showHourPicker,
         options = (0..23).toList(),
@@ -638,95 +462,138 @@ fun CloudBackupScreen(
     )
 }
 
+private fun lastSyncText(lastUploadAt: Long): String =
+    if (lastUploadAt > 0L) {
+        "上次操作：" + SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(lastUploadAt))
+    } else {
+        ""
+    }
+
 // ── 小组件 ──
 
 @Composable
-private fun PanelCard(content: @Composable () -> Unit) {
+private fun SurfaceCard(content: @Composable () -> Unit) {
     top.yukonga.miuix.kmp.basic.Card(
         modifier = Modifier.fillMaxWidth(),
         cornerRadius = Radius.xxl,
         colors = top.yukonga.miuix.kmp.basic.CardDefaults.defaultColors(MaterialTheme.colorScheme.surface),
     ) {
-        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) { content() }
+        Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp)) { content() }
     }
 }
 
+/** 说明类卡片（使用提示 / 备份与恢复说明） */
 @Composable
-private fun SectionLabel(text: String, modifier: Modifier = Modifier) {
-    Text(
-        text,
-        modifier = modifier,
-        style = MaterialTheme.typography.bodySmall,
-        color = TextSecondary,
-        fontWeight = FontWeight.Medium,
-    )
-}
-
-/** 类型胶囊（坚果云 / 通用）：选中用主色填充 + 加粗，未选中用次要底 */
-@Composable
-private fun ChoiceChip(text: String, selected: Boolean, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .height(36.dp)
-            .clip(RoundedCornerShape(Radius.lg))
-            .background(
-                if (selected) MiuixPrimary.copy(alpha = 0.14f)
-                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+private fun InfoCard(title: String, detail: String) {
+    top.yukonga.miuix.kmp.basic.Card(
+        modifier = Modifier.fillMaxWidth(),
+        cornerRadius = Radius.xxl,
+        colors = top.yukonga.miuix.kmp.basic.CardDefaults.defaultColors(MaterialTheme.colorScheme.surface),
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp)) {
+            Text(
+                title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
             )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text,
-            style = MaterialTheme.typography.bodyMedium,
-            color = if (selected) MiuixPrimary else MaterialTheme.colorScheme.onSurface,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-        )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                detail,
+                style = MaterialTheme.typography.bodySmall.copy(lineHeight = 20.sp),
+                color = TextSecondary,
+            )
+        }
     }
 }
 
+/**
+ * 行内输入行：左标签、右输入框同一行（Nexio SettingInputRow 同款布局，密码输入过程中明文、
+ * 停手 2 秒后回掩码）。
+ */
 @Composable
-private fun PillButton(text: String, enabled: Boolean = true, onClick: () -> Unit) {
-    Box(
-        modifier = Modifier
-            .height(38.dp)
-            .clip(RoundedCornerShape(Radius.lg))
-            .background(MaterialTheme.colorScheme.primary.copy(alpha = if (enabled) 0.10f else 0.04f))
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 16.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text,
-            style = MaterialTheme.typography.bodyMedium,
-            color = if (enabled) MaterialTheme.colorScheme.primary else TextSecondary,
-        )
-    }
-}
+private fun WebDavInputRow(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    hint: String = "",
+    masked: Boolean = false,
+) {
+    var typingVisible by remember { mutableStateOf(false) }
+    var typingTick by remember { mutableIntStateOf(0) }
+    var hadFocus by remember { mutableStateOf(false) }
+    val windowFocused = LocalWindowInfo.current.isWindowFocused
+    val visible = !masked || typingVisible
 
-@Composable
-private fun PrimaryButton(text: String, enabled: Boolean = true, onClick: () -> Unit) {
-    Box(
+    LaunchedEffect(windowFocused) {
+        if (!windowFocused) typingVisible = false
+    }
+    // 每次按键都重启计时，停手后回到掩码
+    LaunchedEffect(typingTick) {
+        if (typingVisible) {
+            delay(TYPING_REVEAL_MS)
+            typingVisible = false
+        }
+    }
+
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(48.dp)
-            .clip(RoundedCornerShape(Radius.xl))
-            .background(
-                if (enabled) MiuixPrimary.copy(alpha = 0.12f)
-                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-            )
-            .clickable(enabled = enabled, onClick = onClick),
-        contentAlignment = Alignment.Center,
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text,
+            label,
+            modifier = Modifier.weight(1f),
             style = MaterialTheme.typography.bodyLarge,
-            color = if (enabled) MiuixPrimary else TextSecondary,
-            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        BasicTextField(
+            value = value,
+            onValueChange = {
+                if (it.length <= 512 && '\n' !in it && '\r' !in it) {
+                    onValueChange(it)
+                    if (masked) {
+                        typingVisible = true
+                        typingTick++
+                    }
+                }
+            },
+            modifier = Modifier
+                .fillMaxWidth(0.65f)
+                .onFocusChanged {
+                    if (hadFocus && !it.isFocused) typingVisible = false
+                    hadFocus = it.isFocused
+                },
+            singleLine = true,
+            textStyle = TextStyle(
+                fontSize = MaterialTheme.typography.bodyLarge.fontSize,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.End,
+            ),
+            cursorBrush = SolidColor(MiuixPrimary),
+            visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+            keyboardOptions = KeyboardOptions(
+                keyboardType = if (masked) KeyboardType.Password else KeyboardType.Uri,
+                autoCorrectEnabled = false,
+            ),
+            decorationBox = { inner ->
+                Box(contentAlignment = Alignment.CenterEnd) {
+                    if (value.isEmpty()) {
+                        Text(
+                            hint,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = TextSecondary,
+                            textAlign = TextAlign.End,
+                        )
+                    }
+                    inner()
+                }
+            },
         )
     }
 }
 
-private fun Result<String>.getOrFailMessage(): String =
-    getOrElse { "恢复失败：${it.message ?: "文件内容异常"}" }
+/** 输入过程中明文保持时长：够看清刚敲进去的几位，又不至于长时间暴露。 */
+private const val TYPING_REVEAL_MS = 2_000L

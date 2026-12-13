@@ -28,6 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iji.app.ui.components.ijiTopBarContentPadding
+import com.iji.app.ui.components.ijiPageBottomPadding
 import com.iji.app.ui.theme.MiuixPrimary
 import com.iji.app.ui.theme.Radius
 import com.iji.app.ui.theme.TextSecondary
@@ -41,9 +42,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 /**
  * 许可与授权页。
  *
- * 顺序刻意如此：**先本应用授权、再第三方组件**。
- * 之前整页只有第三方清单，读者很容易反推出「这个应用也是开源的」——
- * 但它目前并不开源，所以版权与使用边界必须排在最前面。
+ * 顺序刻意如此：**先本应用授权条款、再第三方组件**。
+ * 源码虽已公开托管，但仓库未声明开源许可——「公开」不等于「授权」，
+ * 版权与使用边界必须排在最前面，避免读者把「能看到源码」误读成「已开源可随便用」。
  *
  * 版式与「隐私政策」一致：分组小标题 + 20dp 圆角卡片 + 淡分割线。
  */
@@ -60,7 +61,7 @@ fun LicenseScreen(
                 top = ijiTopBarContentPadding(),
                 start = 16.dp,
                 end = 16.dp,
-                bottom = 32.dp,
+                bottom = ijiPageBottomPadding(32.dp),
             ),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
@@ -87,7 +88,7 @@ fun LicenseScreen(
                             ) {
                                 Text(
                                     text = section.title,
-                                    fontSize = 15.sp,
+                                    fontSize = 16.sp,
                                     fontWeight = FontWeight.Medium,
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
@@ -95,7 +96,7 @@ fun LicenseScreen(
                                 section.paragraphs.forEachIndexed { pIndex, paragraph ->
                                     Text(
                                         text = paragraph,
-                                        fontSize = 13.5.sp,
+                                        fontSize = 13.sp,
                                         lineHeight = 21.sp,
                                         color = TextSecondary,
                                     )
@@ -128,7 +129,7 @@ fun LicenseScreen(
                     Text(
                         text = "以下组件按各自许可证使用，与本应用授权条款相互独立。" +
                             "「源码内置」表示该项目源码已直接并入本应用并做过裁剪改编。",
-                        fontSize = 12.5.sp,
+                        fontSize = 13.sp,
                         lineHeight = 19.sp,
                         color = TextSecondary,
                         modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 8.dp),
@@ -182,7 +183,7 @@ fun LicenseScreen(
                     text = "以上组件均按其原始许可证使用，本应用不对第三方组件作任何担保。" +
                         "需要各许可证全文时，可在对应项目仓库查看，也可通过「关于应用 - 问题反馈」向作者索取。\n\n" +
                         "如果你认为本应用某处使用侵犯了你的权利，请联系 $contactEmail，我们会尽快核实处理。",
-                    fontSize = 12.5.sp,
+                    fontSize = 13.sp,
                     lineHeight = 19.sp,
                     color = TextSecondary,
                     modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 16.dp),
@@ -237,7 +238,7 @@ private fun LicenseRow(
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = item.contribution,
-                    fontSize = 12.5.sp,
+                    fontSize = 13.sp,
                     lineHeight = 19.sp,
                     color = TextSecondary,
                 )

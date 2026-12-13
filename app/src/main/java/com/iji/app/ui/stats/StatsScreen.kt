@@ -45,6 +45,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -62,9 +63,10 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -82,6 +84,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.iji.app.CategoryStat
 import com.iji.app.MainViewModel
+import com.iji.app.data.model.MonthStart
 import com.iji.app.data.model.WeekStart
 import com.iji.app.data.repository.CategoryCatalog
 import com.iji.app.data.repository.SettingsRepository
@@ -95,6 +98,7 @@ import com.iji.app.ui.components.CategoryIconImage
 import com.iji.app.ui.components.formatMoney
 import com.iji.app.ui.components.ijiIconFocusRing
 import com.iji.app.ui.components.ijiTopBarContentPadding
+import com.iji.app.ui.components.ijiPageBottomPadding
 import com.iji.app.ui.components.ijiTopBarRecordHeight
 import com.iji.app.ui.components.topbar.LiquidTopBarButton
 import com.iji.app.ui.components.topbar.rememberTopBarScrollBehavior
@@ -108,6 +112,7 @@ import com.iji.app.ui.theme.MiuixPrimary
 import com.iji.app.ui.theme.Radius
 import com.iji.app.ui.theme.TextSecondary
 import com.iji.app.ui.theme.minTouchTarget
+import com.kyant.backdrop.Backdrop
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.basic.Card
@@ -133,6 +138,9 @@ private const val LEGEND_TOP = 4
 
 /** 对比条两侧的最小可见宽度（比例），避免 0.2% 被画成 0 */
 private const val MIN_BAR_FRACTION = 0.03f
+
+/** 常驻控制条区加高的糊带：盖住「大标题展开量 + 控制条」整段，从其下穿过的内容不裸露 */
+private val ControlBarBlurBandExtra = 96.dp
 
 /**
  * 统计页：时间控制（维度 + 日期导航）+ 收支概览 + 分类构成 + 收支趋势。
@@ -162,9 +170,11 @@ fun StatsScreen(
     val week by viewModel.selectedWeek.collectAsStateWithLifecycle()
     val month by viewModel.selectedMonth.collectAsStateWithLifecycle()
     val year by viewModel.selectedYear.collectAsStateWithLifecycle()
-    // 周起点（1=周一/6=周六/7=周日）：从本页跳偏好页改设置后返回会重组，LaunchedEffect 重推即生效
+    // 周/月起点：从本页跳偏好页改设置后返回会重组，LaunchedEffect 重推即生效
     val weekStart = SettingsRepository.getWeekStartDay(LocalContext.current)
+    val monthStart = SettingsRepository.getMonthStartDay(LocalContext.current)
     LaunchedEffect(weekStart) { viewModel.setWeekStartDay(weekStart) }
+    LaunchedEffect(monthStart) { viewModel.setMonthStartDay(monthStart) }
     // 平板 / 横屏（≥600dp）用双列，窄屏单列
     val isWide = LocalConfiguration.current.screenWidthDp >= 600
 
@@ -185,12 +195,19 @@ fun StatsScreen(
     }
     val scrollBehavior = rememberTopBarScrollBehavior()
 
+    // 时间控制条实测高度：列表顶部按它让位，首卡不钻进常驻控制条下面
+    val density = LocalDensity.current
+    var controlBlockHeight by remember { mutableStateOf(0.dp) }
+
+    // 分段玻璃进度：与顶栏玻璃按钮同源（onAlphaChanged 弹簧值），上滑固定后点亮
+    var controlGlassAlpha by remember { mutableFloatStateOf(0f) }
+
     // 是否停在本期：决定顶栏「回到本期」显隐
-    val isCurrentPeriod = remember(dimension, week, month, year, weekStart) {
+    val isCurrentPeriod = remember(dimension, week, month, year, weekStart, monthStart) {
         when (dimension) {
             StatsDimension.WEEK -> WeekStart.startOf(week, weekStart) ==
                 WeekStart.startOf(LocalDate.now(), weekStart)
-            StatsDimension.MONTH -> month == YearMonth.now()
+            StatsDimension.MONTH -> month == MonthStart.anchorOf(LocalDate.now(), monthStart)
             StatsDimension.YEAR -> year == Year.now()
         }
     }
@@ -207,7 +224,21 @@ fun StatsScreen(
                 val end = start.plusDays(6)
                 "${start.year}/${start.monthValue}/${start.dayOfMonth} – ${end.monthValue}/${end.dayOfMonth}"
             }
-        StatsDimension.MONTH -> "${month.year}年${month.monthValue}月"
+        // 口径月标题给账期区间（与首页月份行同口径），自然月保持「2026年11月」
+        StatsDimension.MONTH -> {
+            if (monthStart == MonthStart.DEFAULT) {
+                "${month.year}年${month.monthValue}月"
+            } else {
+                val r = MonthStart.range(month, monthStart)
+                val s = r.start
+                val e = r.endInclusive
+                if (s.year == e.year) {
+                    "${s.year}/${s.monthValue}/${s.dayOfMonth} – ${e.monthValue}/${e.dayOfMonth}"
+                } else {
+                    "${s.year}/${s.monthValue}/${s.dayOfMonth} – ${e.year}/${e.monthValue}/${e.dayOfMonth}"
+                }
+            }
+        }
         StatsDimension.YEAR -> "${year.value}年"
     }
     // 周维度的起止日期信息量最大；月/年标题本身已说明范围，不重复
@@ -227,49 +258,19 @@ fun StatsScreen(
                 .nestedScroll(scrollBehavior.nestedScrollConnection)
                 .then(
                     if (listScrolled) {
-                        Modifier.layerBackdrop(topBarBackdrop, recordKey = Unit, mustRecord = topBarMustRecord, recordHeight = ijiTopBarRecordHeight())
+                        Modifier.layerBackdrop(topBarBackdrop, recordKey = Unit, mustRecord = topBarMustRecord, recordHeight = ijiTopBarRecordHeight(ControlBarBlurBandExtra))
                     } else {
                         Modifier
                     },
                 ),
-            // 底部留出悬浮 tab 栏的高度，最后一张卡（趋势图 X 轴标签）不会被压在栏下
-            contentPadding = PaddingValues(top = ijiTopBarContentPadding(), bottom = 96.dp),
+            // 顶部让位 = 顶栏 + 常驻控制条实测高度 + 卡片间距；底部留出悬浮 tab 栏的高度，
+            // 最后一张卡（趋势图 X 轴标签）不会被压在栏下
+            contentPadding = PaddingValues(
+                top = ijiTopBarContentPadding() + controlBlockHeight + 12.dp,
+                bottom = ijiPageBottomPadding(96.dp),
+            ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            item {
-                // 宽屏封顶并居中，避免分段控件被拉成一整条
-                Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    TimeControlBar(
-                        // 大标题下补 8dp 呼吸；底部收 4dp 让卡片贴近（并入日期行触控区留白）
-                        modifier = Modifier
-                            .padding(top = 8.dp)
-                            .layout { measurable, constraints ->
-                                val placeable = measurable.measure(constraints)
-                                layout(placeable.width, placeable.height - 4.dp.roundToPx()) { placeable.place(0, 0) }
-                            }
-                            .widthIn(max = if (isWide) 760.dp else 560.dp),
-                        compact = isWide,
-                        dimension = dimension,
-                        periodTitle = periodTitle,
-                        rangeText = rangeText,
-                        onPrev = {
-                            when (dimension) {
-                                StatsDimension.WEEK -> viewModel.prevWeek()
-                                StatsDimension.MONTH -> viewModel.prevMonth()
-                                StatsDimension.YEAR -> viewModel.prevYear()
-                            }
-                        },
-                        onNext = {
-                            when (dimension) {
-                                StatsDimension.WEEK -> viewModel.nextWeek()
-                                StatsDimension.MONTH -> viewModel.nextMonth()
-                                StatsDimension.YEAR -> viewModel.nextYear()
-                            }
-                        },
-                        onSelectDimension = viewModel::setDimension,
-                    )
-                }
-            }
             // 概览 / 分类 / 趋势随维度切换做「到达动画」：period/trend 由 viewModel 按
             // dimension 派生，切段瞬间旧数据已不在，旧内容即逝、新内容按方向滑入淡入
             item(key = "stats-cards") {
@@ -304,6 +305,8 @@ fun StatsScreen(
         IjiTopBar(
             backdrop = topBarBackdrop,
             scrollBehavior = scrollBehavior,
+            blurBandExtra = ControlBarBlurBandExtra,
+            onAlphaChanged = { alpha, _ -> controlGlassAlpha = alpha },
             onMineClick = onNavigateMine,
             title = "统计",
             endAction = { backdropAlpha, shadowAlpha ->
@@ -321,12 +324,53 @@ fun StatsScreen(
                 }
             },
         )
+
+        // 时间控制条常驻顶栏下（参照 Nexio 开发进度页固定层）：随大标题让位收放、滚动全程不消失，
+        // 穿过其下方的内容由加高的模糊带糊底
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = ijiTopBarContentPadding())
+                .topBarContentInset(scrollBehavior)
+                .padding(horizontal = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            TimeControlBar(
+                modifier = Modifier
+                    .onSizeChanged { controlBlockHeight = with(density) { it.height.toDp() } }
+                    .padding(top = 8.dp)
+                    .widthIn(max = if (isWide) 760.dp else 560.dp),
+                compact = isWide,
+                dimension = dimension,
+                periodTitle = periodTitle,
+                rangeText = rangeText,
+                onPrev = {
+                    when (dimension) {
+                        StatsDimension.WEEK -> viewModel.prevWeek()
+                        StatsDimension.MONTH -> viewModel.prevMonth()
+                        StatsDimension.YEAR -> viewModel.prevYear()
+                    }
+                },
+                onNext = {
+                    when (dimension) {
+                        StatsDimension.WEEK -> viewModel.nextWeek()
+                        StatsDimension.MONTH -> viewModel.nextMonth()
+                        StatsDimension.YEAR -> viewModel.nextYear()
+                    }
+                },
+                onSelectDimension = viewModel::setDimension,
+                backdrop = topBarBackdrop,
+                glassAlpha = controlGlassAlpha,
+            )
+        }
     }
 
-    // AI 小结的预算参照：monthBudgetProgress 永远指向**当前自然月**的总预算，
+    // AI 小结的预算参照：monthBudgetProgress 永远指向**当前口径月**的总预算，
     // 只有「月维度 + 浏览的就是这个月」时口径才对得上；浏览历史月份或周 / 年维度不带。
     val budgetProgress by app.monthBudgetProgress.collectAsStateWithLifecycle()
-    val summaryBudget = if (dimension == StatsDimension.MONTH && month == YearMonth.now()) {
+    val summaryBudget = if (
+        dimension == StatsDimension.MONTH && month == MonthStart.anchorOf(LocalDate.now(), monthStart)
+    ) {
         budgetProgress?.let { it.amountCents to it.spentCents }
     } else {
         null
@@ -360,6 +404,9 @@ private fun TimeControlBar(
     onSelectDimension: (StatsDimension) -> Unit,
     /** 宽屏单行：兼顾横屏（高度只有 360dp）与平板，避免两行控制条吃掉首屏 */
     compact: Boolean = false,
+    /** 非空时「周/月/年」分段随 [glassAlpha] 点亮液态玻璃（采样其后方滚动内容） */
+    backdrop: Backdrop? = null,
+    glassAlpha: Float = 0f,
 ) {
     if (compact) {
         Row(
@@ -367,19 +414,19 @@ private fun TimeControlBar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             NavArrow(isBack = true, onClick = onPrev)
-            Text(periodTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text(periodTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
             NavArrow(isBack = false, onClick = onNext)
             if (rangeText.isNotEmpty()) {
                 Spacer(Modifier.width(6.dp))
                 Text(rangeText, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
             }
             Spacer(Modifier.weight(1f))
-            DimensionSelector(dimension, onSelectDimension, Modifier.width(240.dp))
+            DimensionSelector(dimension, onSelectDimension, Modifier.width(240.dp), backdrop, glassAlpha)
         }
         return
     }
     Column(modifier.fillMaxWidth()) {
-        DimensionSelector(dimension, onSelectDimension, Modifier.fillMaxWidth())
+        DimensionSelector(dimension, onSelectDimension, Modifier.fillMaxWidth(), backdrop, glassAlpha)
         // 上间隙 ≥ 下间隙：大字贴分段会头重脚轻
         Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -388,7 +435,7 @@ private fun TimeControlBar(
                 modifier = Modifier.weight(1f),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text(periodTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(periodTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
                 if (rangeText.isNotEmpty()) {
                     Text(rangeText, style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                 }
@@ -418,12 +465,16 @@ private fun DimensionSelector(
     dimension: StatsDimension,
     onSelect: (StatsDimension) -> Unit,
     modifier: Modifier = Modifier,
+    backdrop: Backdrop? = null,
+    glassAlpha: Float = 0f,
 ) {
     IjiSegmentedRow(
         options = StatsDimension.entries.toList(),
         selected = dimension,
         onSelect = onSelect,
         modifier = modifier,
+        backdrop = backdrop,
+        glassAlpha = glassAlpha,
         label = { it.label },
     )
 }
@@ -446,7 +497,7 @@ private fun OverviewCard(period: PeriodStats, onAiSummary: () -> Unit) {
                 Text(
                     "收支概览",
                     style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Medium,
                     modifier = Modifier.weight(1f),
                 )
                 if (period.billCount > 0) {
@@ -478,7 +529,7 @@ private fun OverviewCard(period: PeriodStats, onAiSummary: () -> Unit) {
                         Text(
                             formatMoney(value),
                             style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.Medium,
                             // 全局约定：消费红色
                             color = ExpenseAmount,
                             maxLines = 1,
@@ -565,7 +616,7 @@ private fun InsightItem(label: String, value: String, modifier: Modifier = Modif
         Text(
             value,
             style = MaterialTheme.typography.bodySmall,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -634,7 +685,7 @@ private fun SubMetric(
         Text(
             value,
             style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Medium,
             color = color,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -749,7 +800,7 @@ private fun CategoryCard(
                 Text(
                     "分类构成",
                     style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Medium,
                     modifier = Modifier.weight(1f),
                 )
                 if (canRegroup) {
@@ -886,7 +937,7 @@ private fun LegendRow(
         Text(
             name,
             style = MaterialTheme.typography.bodySmall,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
             modifier = Modifier.weight(1f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -994,7 +1045,7 @@ private fun DonutChart(
                 Text(
                     formatMoney(focused.totalCents),
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -1008,7 +1059,7 @@ private fun DonutChart(
                 Text(
                     formatMoney(totalExpenseCents),
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.Medium,
                     // 全局约定：消费红色
                     color = ExpenseAmount,
                     maxLines = 1,
@@ -1085,7 +1136,7 @@ private fun CategoryDetailList(stats: List<CategoryStat>, onSelectCategory: (Str
                 Text(
                     formatMoney(stat.totalCents),
                     style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Medium,
                 )
             }
         }
@@ -1120,7 +1171,7 @@ private fun TrendCard(viewModel: StatsViewModel, trend: List<TrendBucket>) {
                 Text(
                     "收支趋势",
                     style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Medium,
                     modifier = Modifier.weight(1f),
                 )
                 IjiSegmentedRow(
@@ -1253,13 +1304,13 @@ private fun MonthBarChart(
     val textMeasurer = rememberTextMeasurer()
     // 浮窗文字样式：颜色在组合期解析（Canvas 的 DrawScope 取不到 MaterialTheme）
     val tooltipTitleStyle = TextStyle(
-        fontSize = 12.sp,
+        fontSize = 13.sp,
         fontWeight = FontWeight.Medium,
         color = MaterialTheme.colorScheme.onSurface,
     )
     val tooltipValueStyle = TextStyle(
-        fontSize = 12.sp,
-        fontWeight = FontWeight.SemiBold,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Medium,
         color = barColor,
     )
     val tooltipBg = MaterialTheme.colorScheme.surface

@@ -3,8 +3,11 @@ package com.iji.app.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -73,6 +76,18 @@ fun ijiTopBarSafeTopPadding(): Dp {
 fun ijiTopBarContentPadding(): Dp = ijiTopBarSafeTopPadding() + IjiTopBarHeight
 
 /**
+ * 页面滚动内容的底部留白（LazyColumn / verticalScroll 的 bottom padding）：
+ * **系统导航栏（手势条 / 三键）inset + [extra]**。
+ *
+ * 内容铺到屏幕最底，滚动时从手势条下穿过；所以最后一项必须自己让出导航栏高度，
+ * 否则滚到底时被手势条 / 三键压住。祖先已用 `navigationBarsPadding()` 吃掉 inset 时
+ * 这里读到 0，不会重复垫。
+ */
+@Composable
+fun ijiPageBottomPadding(extra: Dp): Dp =
+    WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + extra
+
+/**
  * 页面采样层（`rememberLayerBackdrop` 挂滚动容器）的**条带录制高度**。
  *
  * 本页采样层的消费方只有顶栏玻璃件（[BlurTopBar] 模糊带 + 三颗 [LiquidTopBarButton] 圆钮），
@@ -82,8 +97,8 @@ fun ijiTopBarContentPadding(): Dp = ijiTopBarSafeTopPadding() + IjiTopBarHeight
  * 管线在滚动期间最大的单项 GPU 开销。条带以下在采样图中为透明，玻璃采样不到。
  */
 @Composable
-fun ijiTopBarRecordHeight(): Dp =
-    ijiTopBarSafeTopPadding() + IjiTopBarBlurBandHeight + 16.dp
+fun ijiTopBarRecordHeight(blurBandExtra: Dp = 0.dp): Dp =
+    ijiTopBarSafeTopPadding() + IjiTopBarBlurBandHeight + blurBandExtra + 16.dp
 
 /**
  * 四页共用的折叠顶栏：**背景毛玻璃（backdrop blur）** + 大标题滚动收起、小标题淡入、滚动阴影。
@@ -123,8 +138,16 @@ fun IjiTopBar(
      */
     largeTitleFontSize: TextUnit = MiuixTheme.textStyles.title1.fontSize,
     scrollBehavior: TopBarScrollBehavior? = null,
+    /** false = 暂不绘制模糊带；用于采样层未挂载时，避免复用旧帧。 */
+    blurEnabled: Boolean = true,
+    /** 顶栏下方有常驻控件（如统计页时间控制条）时加高的糊带高度，让从控件下方穿过的内容也被糊到 */
+    blurBandExtra: Dp = 0.dp,
+    /** true = 折叠中/已折叠即点亮按钮玻璃（子页用；主 tab 保持按内容滚动点亮） */
+    glassOnCollapse: Boolean = false,
     startAction: @Composable ((backdropAlpha: Float, shadowAlpha: Float) -> Unit)? = null,
     endAction: @Composable ((backdropAlpha: Float, shadowAlpha: Float) -> Unit)? = null,
+    /** 顶栏玻璃进度回调（与 startAction/endAction 收到的同值）：供页面固定控件（如分段选择器）同步点亮玻璃 */
+    onAlphaChanged: (backdropAlpha: Float, shadowAlpha: Float) -> Unit = { _, _ -> },
     onMineClick: (() -> Unit)? = null,
 ) {
     val combinedEndAction: @Composable ((Float, Float) -> Unit)? = if (
@@ -149,17 +172,17 @@ fun IjiTopBar(
     }
 
     Box(modifier = modifier.fillMaxWidth()) {
-        if (backdrop != null) {
+        if (backdrop != null && blurEnabled) {
             // 玻璃层先画：层级 = 页面内容之上、顶栏标题与按钮之下（同一 Box 的绘制顺序）
             BlurTopBar(
                 backdrop = backdrop,
                 modifier = Modifier.fillMaxWidth(),
                 // 带高含顶部安全区：沉浸式下内容会绘制到状态栏下方，带子必须从 y=0 铺满状态栏区域
-                height = ijiTopBarSafeTopPadding() + IjiTopBarBlurBandHeight,
+                height = ijiTopBarSafeTopPadding() + IjiTopBarBlurBandHeight + blurBandExtra,
                 // 「降低动态效果」开启 → 走纯色渐变降级
                 enabled = !PerfState.reducedEffects,
             ) {}
-        } else {
+        } else if (backdrop == null) {
             // 不要模糊：纯色实底，且只到折叠态栏底（用玻璃带的 120dp 会压住子页首行）。
             //
             // 底色必须取**页面底色**（M3 的 background，[com.iji.app.ui.mine.MineSubPage] 铺的
@@ -184,9 +207,10 @@ fun IjiTopBar(
                 title = title,
                 largeTitle = largeTitle,
                 scrollBehavior = scrollBehavior,
-                // 子页（[MineSubPage]）传 largeTitle = ""：没有大标题时强制常显小标题，
+                // 调用方传 largeTitle = ""：没有大标题时强制常显小标题，
                 // 否则 vendored 默认「折叠到 0.45 才显示小标题」在无滚动行为时等于整条标题不显示。
                 showSmallTitle = if (largeTitle.isBlank()) true else null,
+                glassOnCollapse = glassOnCollapse,
                 // 沉浸式：模糊背景从 y=0 铺到状态栏区域，但标题 / 按钮必须避开状态栏与刘海
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -194,6 +218,7 @@ fun IjiTopBar(
                 // 只保留 BlurTopBar 那一道 AGSL 模糊；CollapsibleTopBar 自带的
                 // 渐变遮罩会在模糊之上再叠一道，视觉上呈现「两道模糊」，关掉保证只有一道。
                 showGradientOverlay = false,
+                onAlphaChanged = onAlphaChanged,
                 startAction = startAction,
                 endAction = combinedEndAction,
             )

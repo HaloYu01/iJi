@@ -2,10 +2,12 @@
 <!--
     FileProvider 路径白名单：
     1. cache/camera — 拍照识别小票时把临时图片 URI 授权给系统相机 App 写入（拍完即解析）；
-    2. files/update  — 应用内更新下载好的安装包，只授权给系统安装器读取这一个文件。
-    两者都不暴露整个私有数据区。
+    2. cache/share  — 诊断日志分享时复制出的文本副本，只授权给用户选中的应用读取；
+    3. files/update — 应用内更新下载好的安装包，只授权给系统安装器读取这一个文件。
+    都不暴露整个私有数据区。
 -->
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
     <cache-path name="camera" path="camera/" />
+    <cache-path name="share" path="share/" />
     <files-path name="update" path="update/" />
 </paths>

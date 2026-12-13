@@ -55,8 +55,10 @@ import com.iji.app.ui.components.IjiSettingsRow
 import com.iji.app.ui.components.ImportFileResult
 import com.iji.app.ui.components.LocalSnackbarController
 import com.iji.app.ui.components.ijiTopBarContentPadding
+import com.iji.app.ui.components.ijiPageBottomPadding
 import com.iji.app.ui.components.readImportFile
 import com.iji.app.ui.components.safeDisplayName
+import com.iji.app.ui.theme.AppleRed
 import com.iji.app.ui.theme.LocalDimens
 import com.iji.app.ui.theme.TextSecondary
 import com.iji.app.ui.util.saveToDownloads
@@ -69,12 +71,13 @@ import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
 /**
- * 账单导入/导出页：三块分组、五个入口，文案尽量短。
+ * 账单管理页：账单数据的进出与清理，四块分组。
  *
  * 解析结果一律交给 [BillImportPreviewScreen] 核对后才写库：文件走「配置面板 → 解析 → 预览页」，
  * 截图走「相册多选 → OCR → 预览页」，两条链路共用 [BillImportDraftHolder] 传结果。
  * Excel 二进制仍按既有口径提示另存 CSV（[EXCEL_NOT_SUPPORTED_HINT]），不假装支持；
  * 导出的 CSV 带 UTF-8 BOM，Excel 可直接打开。
+ * 页尾「删除账单」按时间区间批量清理流水并回滚余额（[DeleteBillsDialog]），与备份无关。
  */
 
 /** 配置面板里的展开/收起点击不要水波纹：这是行内展开，不是按钮 */
@@ -111,6 +114,7 @@ fun BillImportScreen(
     var ledgerExpanded by remember { mutableStateOf(false) }
     var showExportConfirm by remember { mutableStateOf(false) }
     var showTemplateConfirm by remember { mutableStateOf(false) }
+    var showDeleteBills by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
 
     val importEngine = remember(viewModel.backupRepository) { BillImportEngine(viewModel.backupRepository) }
@@ -266,13 +270,13 @@ fun BillImportScreen(
         }
     }
 
-    MineSubPage(title = "账单导入/导出", onBack = onBack) {
+    MineSubPage(title = "账单管理", onBack = onBack) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = LocalDimens.current.screenPadding)
-                .padding(top = ijiTopBarContentPadding(), bottom = 32.dp),
+                .padding(top = ijiTopBarContentPadding(), bottom = ijiPageBottomPadding(32.dp)),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             ImportSection("数据导入") {
@@ -321,6 +325,16 @@ fun BillImportScreen(
                     trailing = {
                         IjiSettingValue(if (batches.isEmpty()) "暂无" else "${batches.size} 批")
                     },
+                )
+            }
+
+            ImportSection("数据清理") {
+                IjiSettingsRow(
+                    title = "删除账单",
+                    subtitle = "按单日 / 整月 / 自定义区间 / 全部批量删除，余额同步回滚",
+                    titleColor = AppleRed,
+                    onClick = { showDeleteBills = true },
+                    trailing = { IjiSettingValue() },
                 )
             }
 
@@ -441,6 +455,13 @@ fun BillImportScreen(
             val ok = saveCsvTemplate(context) != null
             if (!ok) snackbar.show("模板保存失败", duration = SnackbarDuration.Long)
         },
+    )
+
+    // ── 批量删除账单（弹窗内先查数量再二次确认） ──
+    DeleteBillsDialog(
+        show = showDeleteBills,
+        onDismiss = { showDeleteBills = false },
+        viewModel = viewModel,
     )
 }
 

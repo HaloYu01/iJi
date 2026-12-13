@@ -1,8 +1,6 @@
 package com.iji.app.accessibility
 
-import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import android.graphics.Bitmap
 import android.util.Log
 import com.google.android.accessibility.selecttospeak.SelectToSpeakService
@@ -16,12 +14,12 @@ import com.iji.app.capture.ForegroundAppResolver
 import com.iji.app.data.db.DbProvider
 import com.iji.app.data.repository.LedgerSelection
 import com.iji.app.data.repository.TransactionRepository
+import com.iji.app.reminder.SuperIslandNotifier
 import com.iji.app.shizuku.ShizukuBridge
 import com.iji.app.data.model.TransactionType
-import com.iji.app.data.repository.CategoryCatalog
 import com.iji.app.shizuku.ShizukuState
 import com.iji.app.ui.Routes
-import com.iji.app.ui.components.categoryNotificationBitmap
+import com.iji.app.ui.components.categoryNotificationIcon
 import com.iji.app.ui.components.formatMoney
 import com.iji.app.ui.overlay.BillOverlay
 import kotlinx.coroutines.withContext
@@ -84,9 +82,6 @@ object ScreenCaptureFlow {
     const val SHIZUKU_DELAY_MS = 500L
 
     private const val TAG = "ScreenCaptureFlow"
-
-    /** 岛按钮「确认记账」广播 PendingIntent 的请求码（与结果通知 9102 分开） */
-    private const val SCREENSHOT_CONFIRM_REQUEST_CODE = 9103
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
@@ -206,8 +201,7 @@ object ScreenCaptureFlow {
                 }
                 val recognized = ScreenshotBillParser.recognizeDrafts(bmp, sourcePkg = foregroundPkg)
                 // 能确认来源才在结果里说一句，认不出就不提，避免给用户错误暗示
-                val sourceHint = ForegroundAppResolver.accountFor(foregroundPkg)
-                    ?.let { " · 来自 $it" } ?: ""
+                val sourceName = ForegroundAppResolver.accountFor(foregroundPkg)
                 if (recognized.isEmpty()) {
                     report(appContext, "没识别出账单", "这一屏里没找到账单明细，请确认截的是账单列表页")
                     return@launch
@@ -239,67 +233,30 @@ object ScreenCaptureFlow {
                         AutoRecordStore.absorbNotificationPrompt(appContext, it.amountCents, income)
                     }
                 }
+                // 卡片文案：主要文本（含缩小态）只放第一笔的「类型 金额 类别」，次要文本只放备注。
+                // 「保存」一键全记，多笔与重复数必须写出来，且排在备注前面：正文只有一行、
+                // 超出部分末尾省略，备注一长就会把它们吃掉；逐笔明细回应用后在导入页核对
+                val first = found.first()
+                val headline = NotificationHelper.billHeadline(first.type, formatMoney(first.amountCents), first.categoryId)
+                val noteSegments = buildList {
+                    if (found.size > 1) add("共 ${found.size} 笔")
+                    if (dupCount > 0) add("疑似重复 $dupCount 笔")
+                    first.note.trim().takeIf { it.isNotEmpty() }?.let { add(it) }
+                }
 
                 when (CapturePreferences.overlayStyle(appContext, auto = false)) {
                     CapturePreferences.OVERLAY_ISLAND -> {
-                        // 通知模式：不弹卡片（不可编辑），以超级岛**大岛**提醒；
-                        // 展开卡带「确认记账」按钮，点击直接入账（BillConfirmReceiver），
-                        // 点卡片本体仍回应用进导入页逐笔核对。
-                        // forceIsland = true：用户明确选了这一种呈现方式，就按它发
-                        // （以前这里借的是「记账提醒」的岛 id，会和当天的记账提醒互相顶掉）
+                        // 通知模式：不弹卡片（不可编辑），以通知提醒（是否超级岛大岛由「小米超级岛」
+                        // 总开关决定）；「忽略 / 保存」= 丢草稿不入账 / 直接入账（都不回应用，见
+                        // BillConfirmReceiver），点卡片本体仍回应用进导入页逐笔核对。
                         _drafts.value = found
-                        // 大岛布局按信息层级分配（保证可读性）：
-                        // - 展开卡主体：逐笔明细，每行「类型 金额 分类 · 备注」；
-                        //   备注截 8 字防换行溢出，最多 3 行，多出的折叠为「…共 N 笔」
-                        // - 大岛头部 / 底栏：笔数摘要「共 N 笔 · 待确认」——
-                        //   不再复读标题（旧版底栏又显示一遍「截屏识别完成」是纯浪费）
-                        // 明细回应用后在导入页逐笔可查
-                        val billDetail = found.take(3).joinToString("\n") { d ->
-                            val cat = runCatching { CategoryCatalog.of(d.categoryId).name }
-                                .getOrDefault("未分类")
-                            val kind = if (d.type == TransactionType.EXPENSE) "支出" else "收入"
-                            val note = d.note.take(8) + if (d.note.length > 8) "…" else ""
-                            buildString {
-                                append(kind).append(' ').append(formatMoney(d.amountCents))
-                                append(' ').append(cat)
-                                if (note.isNotBlank()) append(" · ").append(note)
-                            }
-                        } + if (found.size > 3) "\n…共 ${found.size} 笔" else ""
-                        val billSummary = buildString {
-                            append("共 ${found.size} 笔 · 待确认$sourceHint")
-                            // 岛按钮点一下就全部入账，重复数必须写在摘要里，否则用户没机会看见
-                            if (dupCount > 0) append(" · 疑似重复 $dupCount 笔")
-                        }
-                        // 左侧大图标 = 当前识别到的类别（取第一笔的分类合成彩色圆底 + 白线素材）
-                        val islandIcon = runCatching {
-                            val category = CategoryCatalog.of(found.first().categoryId)
-                            android.graphics.drawable.Icon.createWithBitmap(
-                                categoryNotificationBitmap(
-                                    appContext,
-                                    category.name,
-                                    category.id,
-                                    // Category.color 存的是 Long（0xFF…），转回 ARGB Int
-                                    category.color.toInt(),
-                                ),
-                            )
-                        }.getOrNull()
-                        val confirmPi = PendingIntent.getBroadcast(
-                            appContext,
-                            SCREENSHOT_CONFIRM_REQUEST_CODE,
-                            Intent(appContext, BillConfirmReceiver::class.java).apply {
-                                action = BillConfirmReceiver.ACTION_CONFIRM
-                            },
-                            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-                        )
+                        // 左侧图标 = 当前识别到的类别（取第一笔的分类合成彩色圆底 + 白线素材）
+                        val islandIcon = categoryNotificationIcon(appContext, first.categoryId)
                         report(
                             appContext,
-                            "截屏识别完成",
-                            "识别到 ${found.size} 笔账单，点「确认记账」直接入账",
-                            forceIsland = true,
-                            islandActionTitle = "确认记账",
-                            islandAction = confirmPi,
-                            islandDetail = billDetail,
-                            islandSummary = billSummary,
+                            headline,
+                            noteSegments.joinToString(" · "),
+                            buttons = BillConfirmReceiver.captureButtons(appContext),
                             islandIcon = islandIcon,
                             inAppNotice = false,
                         )
@@ -324,12 +281,11 @@ object ScreenCaptureFlow {
                         }
                         if (!shownInOverlay) {
                             _drafts.value = found
-                            report(
-                                appContext,
-                                "截屏识别完成$sourceHint",
-                                "识别到 ${found.size} 笔账单，点击核对后再导入",
-                                inAppNotice = false,
-                            )
+                            // 这条通知不带按钮，得说清点了去哪
+                            val body = (
+                                noteSegments + listOfNotNull(sourceName?.let { "来自 $it" }, "点击核对后再导入")
+                                ).joinToString(" · ")
+                            report(appContext, headline, body, inAppNotice = false)
                         }
                     }
                 }
@@ -363,14 +319,9 @@ object ScreenCaptureFlow {
         context: Context,
         title: String,
         body: String,
-        forceIsland: Boolean = false,
-        islandActionTitle: String? = null,
-        islandAction: PendingIntent? = null,
-        /** 大岛展开卡主体的逐笔明细（仅通知模式的大岛用；null = 用 [body]） */
-        islandDetail: String? = null,
-        /** 大岛头部 / 底栏的笔数摘要；null = 用 [hintTitle] 短标题 */
-        islandSummary: String? = null,
-        /** 大岛左侧大图标（当前识别到的类别图标）；null = 应用图标 */
+        /** 通知 / 大岛上的按钮（仅通知模式的结果通知用），按左→右排列 */
+        buttons: List<SuperIslandNotifier.IslandButton> = emptyList(),
+        /** 大岛展开卡左侧图标（当前识别到的类别图标）；null = 应用图标 */
         islandIcon: android.graphics.drawable.Icon? = null,
         inAppNotice: Boolean = true,
     ) {
@@ -381,11 +332,7 @@ object ScreenCaptureFlow {
             body = body,
             // 识屏结果统一落在导入预览页核对（原批量导入页已下线）
             route = Routes.BILL_IMPORT_PREVIEW,
-            forceIsland = forceIsland,
-            islandActionTitle = islandActionTitle,
-            islandAction = islandAction,
-            islandDetail = islandDetail,
-            islandSummary = islandSummary,
+            buttons = buttons,
             islandIcon = islandIcon,
         )
     }

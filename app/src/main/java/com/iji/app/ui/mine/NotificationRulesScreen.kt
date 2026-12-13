@@ -42,6 +42,7 @@ import com.iji.app.ui.components.IjiSettingsRow
 import com.iji.app.ui.components.IjiTextAction
 import com.iji.app.ui.components.LocalSnackbarController
 import com.iji.app.ui.components.ijiTopBarContentPadding
+import com.iji.app.ui.components.ijiPageBottomPadding
 import com.iji.app.ui.theme.LocalDimens
 import com.iji.app.ui.theme.TextSecondary
 import com.iji.app.ui.util.sharedMainViewModel
@@ -99,7 +100,7 @@ fun NotificationRulesScreen(onBack: () -> Unit) {
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = LocalDimens.current.screenPadding)
-                .padding(top = ijiTopBarContentPadding(), bottom = 24.dp),
+                .padding(top = ijiTopBarContentPadding(), bottom = ijiPageBottomPadding(24.dp)),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             IjiFormCard {

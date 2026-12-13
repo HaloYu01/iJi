@@ -2,11 +2,10 @@ package com.iji.app.backup
 
 import android.content.Context
 import android.util.Log
-import com.iji.app.data.repository.ConfigBackupRepository
 import com.iji.app.data.repository.SettingsRepository
+import com.iji.app.diag.AppDiag
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.json.JSONObject
 
 /**
  * 网盘备份（WebDAV）。
@@ -31,17 +30,6 @@ object CloudBackupManager {
 
     /** 网盘上每类备份（全量 / 仅配置分开计数）最多保留几份，与本地口径一致 */
     const val KEEP_COUNT = BackupManager.KEEP_COUNT
-
-    /**
-     * 备份内容。
-     *
-     * 全量 = 配置 + 全部流水（换机/误删都能救）；仅配置 = 体积小、只搬分类/账户/预算等设置。
-     * 两者都先在本机 AES 加密再上传，网盘上只有密文。
-     */
-    enum class Content(val label: String, val prefix: String) {
-        FULL("全量（配置 + 流水）", "iji_backup_"),
-        CONFIG("仅配置（分类/账户/预算等）", "iji_config_"),
-    }
 
     data class Config(
         val type: String = TYPE_JIANGUO,
@@ -157,7 +145,7 @@ object CloudBackupManager {
      */
     suspend fun uploadNow(
         context: Context,
-        content: Content = Content.FULL,
+        content: BackupManager.Content = BackupManager.Content.FULL,
     ): Result<String> {
         val config = load(context)
         if (!config.complete) return notConfigured()
@@ -165,18 +153,17 @@ object CloudBackupManager {
         // 快照构建 + gzip + AES 全放 IO 线程：全量流水可达数 MB，压在主线程会明显卡顿
         val encrypted = withContext(Dispatchers.IO) {
             val plain = when (content) {
-                Content.FULL -> BackupManager.buildSnapshot(context)
+                BackupManager.Content.FULL -> BackupManager.buildSnapshot(context)
                 // 纯配置快照：结构与全量对齐（都有 config 节点），恢复侧同一套逻辑即可识别
-                Content.CONFIG -> JSONObject().apply {
-                    put("kind", "iji-config")
-                    put("version", 1)
-                    put("app", "i记")
-                    put("exportTime", System.currentTimeMillis())
-                    put("config", JSONObject(ConfigBackupRepository.exportJson(context)))
-                }.toString()
+                BackupManager.Content.CONFIG -> BackupManager.buildConfigSnapshot(context)
+                // 纯流水快照：不带 config 节点，恢复侧对 config 缺失天然跳过
+                BackupManager.Content.TRANSACTIONS -> BackupManager.buildTransactionsSnapshot(context)
             }
             BackupCipher.encrypt(plain.toByteArray(Charsets.UTF_8))
-        } ?: return Result.failure(IllegalStateException("加密失败，已取消上传（未上传任何内容）"))
+        } ?: run {
+            AppDiag.log("网盘上传取消：快照加密失败")
+            return Result.failure(IllegalStateException("加密失败，已取消上传（未上传任何内容）"))
+        }
         val name = content.prefix + System.currentTimeMillis() + BACKUP_EXT
         val uploaded = client(config).upload(name, encrypted)
         if (uploaded.isSuccess) {
@@ -186,14 +173,22 @@ object CloudBackupManager {
             )
             pruneRemote(config, content)
         }
-        return uploaded.map { "$name（${"%.1f".format(encrypted.size / 1024f)} KB）" }
+        val result = uploaded.map { "$name（${"%.1f".format(encrypted.size / 1024f)} KB）" }
+        AppDiag.log(
+            if (result.isSuccess) {
+                "网盘上传成功 $name（${encrypted.size / 1024} KB）"
+            } else {
+                "网盘上传失败：${result.exceptionOrNull()?.message ?: "未知错误"}"
+            },
+        )
+        return result
     }
 
     /**
      * 上传成功后留最新 [KEEP_COUNT] 份同类备份，旧的删掉。
      * 清理失败只记日志：备份已上传，不能反过来报失败。
      */
-    private suspend fun pruneRemote(config: Config, content: Content) {
+    private suspend fun pruneRemote(config: Config, content: BackupManager.Content) {
         val files = client(config).list(setOf(BACKUP_EXT)).getOrElse {
             Log.w(TAG, "清理网盘旧备份失败：列目录出错", it)
             return
@@ -227,13 +222,24 @@ object CloudBackupManager {
     ): Result<String> {
         val config = load(context)
         if (!config.complete) return notConfigured()
-        return client(config).download(remote.url).mapCatching { bytes ->
+        var sizeKb = -1
+        val result = client(config).download(remote.url).mapCatching { bytes ->
+            sizeKb = bytes.size / 1024
             withContext(Dispatchers.IO) {
                 val plain = BackupCipher.decrypt(bytes)
                     ?: error("解密失败：这份备份不是本机密钥加密的（换设备后无法解密网盘备份，请改用配置备份）")
                 String(plain, Charsets.UTF_8)
             }
         }
+        // 换机解密失败是网盘恢复最高频的故障，成败都留痕
+        AppDiag.log(
+            if (result.isSuccess) {
+                "网盘下载成功 ${remote.name}（$sizeKb KB）"
+            } else {
+                "网盘下载失败 ${remote.name}：${result.exceptionOrNull()?.message ?: "未知错误"}"
+            },
+        )
+        return result
     }
 
     /**

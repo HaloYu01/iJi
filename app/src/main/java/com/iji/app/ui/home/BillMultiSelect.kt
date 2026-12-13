@@ -14,49 +14,49 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.iji.app.data.model.Category
-import com.iji.app.data.model.TransactionType
-import com.iji.app.data.repository.CategoryCatalog
-import com.iji.app.ui.components.CategoryIconImage
-import com.iji.app.ui.components.IjiDialog
+import com.iji.app.ui.PerfState
 import com.iji.app.ui.components.IjiTextAction
 import com.iji.app.ui.components.LocalOverlayBackStack
 import com.iji.app.ui.components.formatMoney
+import com.iji.app.ui.effects.edgelight.edgeLight
+import com.iji.app.ui.effects.edgelight.rememberDefaultEdgeLight
 import com.iji.app.ui.theme.AppleRed
-import com.iji.app.ui.theme.IjiIconSize
 import com.iji.app.ui.theme.MiuixPrimary
 import com.iji.app.ui.theme.Radius
 import com.iji.app.ui.theme.TextSecondary
+import com.iji.app.ui.util.isAppDarkTheme
+import com.kyant.backdrop.Backdrop
+import com.kyant.backdrop.BackdropEffectScope
+import com.kyant.backdrop.drawBackdrop
+import com.kyant.backdrop.effects.blur
+import com.kyant.backdrop.effects.lens
+import com.kyant.backdrop.effects.vibrancy
+import com.kyant.backdrop.isRenderEffectSupported
 
 /**
  * 多选模式的返回键处理：**返回 = 退出多选**，只清掉选择、留在当前页面。
  *
  * 判定与优先级（由高到低）：
- * 1. 有弹层打开（二次确认 / 批量分类 / 记一笔抽屉等，均登记在 [LocalOverlayBackStack]）
+ * 1. 有弹层打开（二次确认 / 记一笔抽屉等，均登记在 [LocalOverlayBackStack]）
  *    → 本回调 `enabled = false`，返回键只关弹层，多选状态与已选项**原样保留**；
  * 2. 弹层全关且 [active] 为 true → 拦截返回并执行 [onExit]（清空已选、收起操作栏、行高亮消失），
  *    事件被消费，不会继续下传给路由出栈 / 退出应用；
@@ -67,7 +67,7 @@ import com.iji.app.ui.theme.TextSecondary
  * 弹窗打开时按返回会先退出多选、弹窗仍留在屏幕上，状态与视觉错位。
  *
  * @param active 是否处于多选状态（普通状态传 false，等于不启用）。
- * @param onExit 退出多选的动作，应与点「完成」完全一致。
+ * @param onExit 退出多选的动作：清空已选、收起操作栏、行高亮消失。
  */
 @Composable
 fun MultiSelectBackHandler(active: Boolean, onExit: () -> Unit) {
@@ -78,13 +78,22 @@ fun MultiSelectBackHandler(active: Boolean, onExit: () -> Unit) {
     BackHandler(enabled = active && !overlayOpen) { currentOnExit() }
 }
 
+/** 多选栏形状：顶层单例。drawBackdrop 按**引用**比较 shape，新建实例会导致采样层反复重录 */
+private val BarShape = RoundedCornerShape(Radius.sheet)
+
+/** 玻璃多选栏的阴影：轻档，与弹层玻璃的阴影口径一致，贴底不压出重影 */
+private val BarShadow = Color(0x22000000)
+
 /**
- * 多选底部操作栏。
+ * 多选底部操作栏（液态玻璃材质，与底部弹层 / 玻璃按钮同配方）。
  *
  * 关键点：
  * - 由调用方放在**根 Box 内**并 `align(BottomCenter)`，与列表同级 → 不随列表滚动、不参与页面转场；
- * - `bottomPadding` 由调用方按悬浮 tab 栏高度传入，避免两个条叠在一起；
- * - 数量/合计随选中集合实时刷新，0 项时三个动作按钮整体禁用（不隐藏，避免布局跳动）。
+ * - [backdrop] 传页面内容列的采样层（[rememberGlassBackdrop] + [glassBackdropRecord]）：
+ *   栏画在录制树**外**（列表的兄弟节点），采样列表不会自引用 → SIGSEGV（见
+ *   LiquidGlassDropdownOverlayHost 的注释）；null / 无 RenderEffect / 降低动态效果时退实色面；
+ * - 全选/取消合并为一个切换按钮：已全选显示「取消全选」（点击清空），否则显示「全选」；
+ * - 数量/合计随选中集合实时刷新，0 项时删除/导出整体禁用（不隐藏，避免布局跳动）。
  */
 @Composable
 fun BillMultiSelectBar(
@@ -92,14 +101,12 @@ fun BillMultiSelectBar(
     expenseCents: Long,
     incomeCents: Long,
     allSelected: Boolean,
-    /** 当前列表有可选项时「全选」才可用 —— 它不能跟着"已选数量"一起禁用（0 选中时正是要全选） */
+    /** 当前列表有可选项时全选切换才可用 */
     canSelectAll: Boolean,
     onToggleSelectAll: () -> Unit,
-    onClearSelection: () -> Unit,
-    onExit: () -> Unit,
     onDelete: () -> Unit,
-    onCategory: () -> Unit,
     onExport: () -> Unit,
+    backdrop: Backdrop?,
     modifier: Modifier = Modifier,
 ) {
     val enabled = selectedCount > 0
@@ -110,43 +117,107 @@ fun BillMultiSelectBar(
         incomeCents > 0 -> "合计 ${formatMoney(incomeCents)}"
         else -> "合计 ${formatMoney(expenseCents)}"
     }
-    Surface(
+    val bd = backdrop
+    val glass = bd != null && isRenderEffectSupported() && !PerfState.reducedEffects
+    if (glass && bd != null) {
+        GlassBarSurface(backdrop = bd, modifier = modifier) {
+            BarContent(selectedCount, totalText, allSelected, canSelectAll, onToggleSelectAll, enabled, onDelete, onExport)
+        }
+    } else {
+        Surface(
+            modifier = modifier
+                .fillMaxWidth()
+                .widthIn(max = 560.dp),
+            shape = BarShape,
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline),
+            shadowElevation = 6.dp,
+        ) {
+            BarContent(selectedCount, totalText, allSelected, canSelectAll, onToggleSelectAll, enabled, onDelete, onExport)
+        }
+    }
+}
+
+/** 玻璃面：vibrancy + 采样模糊 + chrome 折射 + 表面染色 + 边缘光，配方与底部弹层玻璃同源 */
+@Composable
+private fun GlassBarSurface(backdrop: Backdrop, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    val isDark = isAppDarkTheme()
+    val surface = MaterialTheme.colorScheme.surface
+    // 纵向染色：顶部更实、底部更透，采样内容从下半部隐约透出（IjiGlassBottomButton 同款光感）
+    val tintBrush = remember(surface, isDark) {
+        val topAlpha = if (isDark) 0.88f else 0.82f
+        val bottomAlpha = if (isDark) 0.80f else 0.72f
+        Brush.verticalGradient(
+            0f to surface.copy(alpha = topAlpha),
+            1f to surface.copy(alpha = bottomAlpha),
+        )
+    }
+    val shapeBlock: () -> Shape = remember { { BarShape } }
+    val glassEffects: BackdropEffectScope.() -> Unit = remember {
+        {
+            vibrancy()
+            blur(8f.dp.toPx())
+            lens(6f.dp.toPx(), 36f.dp.toPx())
+        }
+    }
+    val onDrawSurface: DrawScope.() -> Unit = remember(tintBrush) {
+        { drawRect(tintBrush) }
+    }
+    val edgeLight = rememberDefaultEdgeLight()
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .widthIn(max = 560.dp),
-        shape = RoundedCornerShape(Radius.sheet),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline),
-        shadowElevation = 6.dp,
+            .widthIn(max = 560.dp)
+            .shadow(elevation = 6.dp, shape = BarShape, ambientColor = BarShadow, spotColor = BarShadow)
+            .clip(BarShape)
+            .drawBackdrop(
+                backdrop = backdrop,
+                shape = shapeBlock,
+                effects = glassEffects,
+                highlight = null,
+                shadow = null,
+                onDrawSurface = onDrawSurface,
+            )
+            .edgeLight(shape = BarShape, edgeLight = edgeLight),
     ) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        "已选 $selectedCount 项",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Text(
-                        totalText,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    BarTextAction(if (allSelected) "取消全选" else "全选", canSelectAll, onToggleSelectAll)
-                    BarTextAction("取消选择", enabled, onClearSelection)
-                    BarTextAction("完成", true, onExit, color = MiuixPrimary)
-                }
+        content()
+    }
+}
+
+/** 栏内两行布局：选中信息 + 全选切换，下面删除/导出两个动作按钮。玻璃与实色两条路径共用 */
+@Composable
+private fun BarContent(
+    selectedCount: Int,
+    totalText: String,
+    allSelected: Boolean,
+    canSelectAll: Boolean,
+    onToggleSelectAll: () -> Unit,
+    actionsEnabled: Boolean,
+    onDelete: () -> Unit,
+    onExport: () -> Unit,
+) {
+    Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "已选 $selectedCount 项",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Medium,
+                )
+                Text(
+                    totalText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
-            Spacer(Modifier.size(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                BarAction("删除", AppleRed, enabled, Modifier.weight(1f), onDelete)
-                BarAction("分类", MiuixPrimary, enabled, Modifier.weight(1f), onCategory)
-                BarAction("导出", MiuixPrimary, enabled, Modifier.weight(1f), onExport)
-            }
+            BarTextAction(if (allSelected) "取消全选" else "全选", canSelectAll, onToggleSelectAll)
+        }
+        Spacer(Modifier.size(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            BarAction("删除", AppleRed, actionsEnabled, Modifier.weight(1f), onDelete)
+            BarAction("导出", MiuixPrimary, actionsEnabled, Modifier.weight(1f), onExport)
         }
     }
 }
@@ -189,83 +260,6 @@ private fun BarAction(
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.Medium,
             color = color.copy(alpha = if (enabled) 1f else 0.35f),
-        )
-    }
-}
-
-/**
- * 批量改分类。
- *
- * 只列出与所选账单**同类型**的分类（支出/收入），避免把支出改成收入分类后金额口径打架；
- * 调用方在混选时不会打开本弹窗。
- */
-@Composable
-fun BulkCategoryDialog(
-    show: Boolean,
-    count: Int,
-    type: TransactionType,
-    currentCategoryIds: Set<String>,
-    onDismiss: () -> Unit,
-    onPick: (String) -> Unit,
-) {
-    val options = if (type == TransactionType.EXPENSE) CategoryCatalog.expenses else CategoryCatalog.incomes
-    var picked by remember(show) { mutableStateOf("") }
-    // 全部账单同属一个分类时把它预选中，方便"再点一次确认"
-    val preselected = currentCategoryIds.singleOrNull().orEmpty()
-
-    IjiDialog(
-        show = show,
-        onDismissRequest = onDismiss,
-        title = "批量分类",
-        summary = "将 $count 笔账单归到同一分类",
-        dismissText = "取消",
-        confirmText = "确定",
-        confirmEnabled = picked.isNotEmpty(),
-        onConfirm = { onPick(picked) },
-    ) {
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(4),
-            modifier = Modifier.fillMaxWidth().heightIn(max = 280.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            items(options, key = { it.id }) { category ->
-                CategoryCell(
-                    category = category,
-                    selected = picked == category.id || (picked.isEmpty() && category.id == preselected),
-                    onClick = { picked = category.id },
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun CategoryCell(category: Category, selected: Boolean, onClick: () -> Unit) {
-    val tint = Color(category.color)
-    Column(
-        modifier = Modifier
-            .clip(RoundedCornerShape(Radius.md))
-            .background(if (selected) tint.copy(alpha = 0.16f) else Color.Transparent)
-            .clickable(onClick = onClick)
-            .padding(vertical = 6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        CategoryIconImage(
-            name = category.name,
-            color = tint,
-            size = IjiIconSize.Compact,
-            categoryId = category.id,
-        )
-        Spacer(Modifier.size(4.dp))
-        Text(
-            category.name,
-            fontSize = 11.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
-            color = if (selected) MiuixPrimary else MaterialTheme.colorScheme.onSurface,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
         )
     }
 }

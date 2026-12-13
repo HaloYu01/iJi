@@ -29,31 +29,56 @@ data class ChangelogEntry(
 /** 更新日志：由新到旧。第一条必须对应当前 versionName（见 [changelogOf]）。 */
 val changelogData: List<ChangelogEntry> = listOf(
     ChangelogEntry(
-        version = "v1.0.5",
-        date = "2026-11-30",
+        version = "v1.0.6",
+        date = "2026-12-14",
         items = listOf(
-            "日历页回到今天的按钮改为统一的刷新图标",
-            "自定义的账户图标不会再显示成灰底文字",
-            "修复预测返回按钮失效问题",
-            "优化部分页面ui",
+            "排期与开发进度页上线，后续版本计划一眼可见",
+            "应用内公告上线",
+            "赞赏页改版无需发版即可更新",
+            "首页概览卡收支拆分",
+            "检查更新独立成子页",
+            "账本管理支持选定当前账本，设置页入口下线",
+            "设置、关于应用与 AI 配置页统一改版，全局字号更整齐",
+            "底部导航栏沉浸显示，悬浮按钮与顶栏统一为玻璃质感",
+            "顶栏模糊重复渲染、账单左滑后点击不回弹的问题已修正",
+            "非账单页面也不再误弹识别卡",
+            "关于应用新增诊断日志：可手动录制问题过程，崩溃时自动记录，并支持分享",
+            "提醒、预算巡检与周期记账改为准点闹钟，关掉 App 也能按时触发",
+            "更新隐私政策和许可授权"
+        ),
+    ),
+    ChangelogEntry(
+        version = "v1.0.5",
+        date = "2026-12-05",
+        items = listOf(
+            "周期账单改为独立编辑页，支持转账、标签与预算",
+            "报销与垫付接入主流程，首页与资产页可直接核销",
+            "退款改用新的数据模型与界面",
+            "智能识别与规则配置重构，内置规则独立成页",
+            "收支统计与图片AI分类识别修复，分段选择错位修正",
+            "小时制与月开始日全局生效，账单与统计时间统一",
+            "“我的”子页面顶栏改版，滚动折叠并呈液态玻璃质感",
+            "通知合并为小米超级岛单开关，关闭时统一走系统实况通知",
+            "超级岛支持保存、忽略与去记账，预算卡显示进度与超支配色",
+            "管理页主操作改为底部悬浮胶囊，记一笔与部分界面视觉统一",
+            "日历回今天与账户图标修正，预测返回恢复，废弃通知渠道清理",
         ),
     ),
     ChangelogEntry(
         version = "v1.0.4",
-        date = "2026-11-30",
+        date = "2026-11-29",
         items = listOf(
             "开启自动记账总闸前加入自检弹窗",
             "重构账单详情页面，优化编辑的便捷程度",
             "每日收/支标注改为 +/- 符号",
             "周开始日新增周六选项，全局同步生效",
             "导入账单支持多种类型",
-            "修复黑暗模式下部分显示异常问题",
-            "优化分段选择器动画特效",
+            "黑暗模式下部分显示异常修正",
+            "分段选择器动画更顺滑",
             "分类颜色新增柔化颜色",
-            "优化部分页面ui",
-            "修复日历页滑动卡顿问题",
+            "部分页面视觉细节统一",
+            "日历页滑动卡顿修正",
             "更新桌面长按图标",
-            "退款功能采用了新模型及ui",
         ),
     ),
     ChangelogEntry(
@@ -179,6 +204,11 @@ val thanksData: List<OpenSourceItem> = listOf(
         url = "https://github.com/AutoAccountingOrg/AutoAccounting",
     ),
     OpenSourceItem(
+        name = "Tally",
+        author = "cypressincloud",
+        url = "https://github.com/cypressincloud/Tally",
+    ),
+    OpenSourceItem(
         name = "qianji-yike-port",
         author = "suiren0219",
         url = "https://github.com/suiren0219/qianji-yike-port/releases/tag/research-4.5.5-20261114",
@@ -192,6 +222,11 @@ val thanksData: List<OpenSourceItem> = listOf(
         name = "Backdrop",
         author = "Kyant0",
         url = "https://github.com/Kyant0/AndroidLiquidGlass",
+    ),
+    OpenSourceItem(
+        name = "Capsule",
+        author = "Kyant0",
+        url = "https://github.com/Kyant0/Capsule",
     ),
     OpenSourceItem(
         name = "Android Jetpack",
@@ -208,7 +243,8 @@ val thanksData: List<OpenSourceItem> = listOf(
 /**
  * 第三方组件许可清单。
  *
- * 口径：只列**真实出现在依赖或源码里**的组件（2026-11-10 按 build.gradle.kts 与源码核对过）；
+ * 口径：只列**真实出现在依赖或源码里**的组件（2026-11-10 按 build.gradle.kts 与源码核对，
+ * 2026-12-05 复核补录 Capsule / Shapes / Apache POI，2026-12-13 再复核无增删）；
  * 每条都写清「怎么用进来的」—— 依赖库、源码内置、还是仅图标 / 字体素材。
  */
 val licenseGroups: List<LicenseGroup> = listOf(
@@ -217,13 +253,25 @@ val licenseGroups: List<LicenseGroup> = listOf(
         items = listOf(
             OpenSourceItem(
                 "Miuix", "Yukonga", "Apache-2.0",
-                "组件库（依赖）：Card / Button / TextField / Dialog / NavigationBar / NumberPicker 等",
+                "组件库（依赖）：Card / Button / TextField / Dialog / NavigationBar / NumberPicker 等，含 squircle 平滑圆角",
                 "https://github.com/compose-miuix-ui/miuix",
             ),
             OpenSourceItem(
                 "Backdrop", "Kyant0", "Apache-2.0",
                 "源码内置（已裁剪改编）：AGSL 背景采样、模糊与高光效果",
                 "https://github.com/Kyant0/AndroidLiquidGlass",
+                bundled = true,
+            ),
+            OpenSourceItem(
+                "Capsule", "Kyant0", "Apache-2.0",
+                "源码内置（已裁剪改编）：悬浮底栏等胶囊件的 G2 连续圆角（ContinuousCapsule）",
+                "https://github.com/Kyant0/Capsule",
+                bundled = true,
+            ),
+            OpenSourceItem(
+                "Shapes", "Kyant0", "Apache-2.0",
+                "源码内置（fork）：液态玻璃 Lens 使用的连续圆角矩形（RoundedRectangularShape）",
+                "https://github.com/Kyant0/Shapes",
                 bundled = true,
             ),
         ),
@@ -266,6 +314,11 @@ val licenseGroups: List<LicenseGroup> = listOf(
                 "org.json", "JSON.org", "JSON License",
                 "依赖：备份与导入文件的 JSON 读写",
                 "https://github.com/douglascrockford/JSON-java",
+            ),
+            OpenSourceItem(
+                "Apache POI", "Apache Software Foundation", "Apache-2.0",
+                "依赖（poi-ooxml）：一木 / 微信 / 小米钱包 / 咔皮表格账单的 xls 与 xlsx 读取",
+                "https://poi.apache.org/",
             ),
         ),
     ),
@@ -332,8 +385,9 @@ data class InfoSection(
 /**
  * 本应用的授权条款。
  *
- * 本应用**目前不开放源代码**，所以这里必须自己写清「允许做什么、不许做什么」，
- * 而不是只挂一份第三方许可清单让人误以为整个项目也是开源的。
+ * 本应用源码已在 GitHub 公开仓库托管，但仓库**未声明任何开源许可协议**——
+ * 「公开」不等于「授权」，所以这里必须自己写清允许做什么、不许做什么，
+ * 而不是只挂一份第三方许可清单让人误以为整个项目已按开源许可发布。
  */
 val appLicenseSections: List<InfoSection> = listOf(
     InfoSection(
@@ -341,8 +395,11 @@ val appLicenseSections: List<InfoSection> = listOf(
         paragraphs = listOf(
             "「i记」（以下简称「本应用」）的源代码、界面设计、图标、文案与文档的著作权归开发者 DHY 所有，" +
                 "受著作权法与国际公约保护。",
-            "本应用目前不开放源代码：源码仓库不对外提供，也未采用任何开源许可协议发布。" +
-                "本页下方列出的开源组件仅指第三方依赖与素材，不包括本应用自身的代码。",
+            "本应用源代码已在 GitHub 公开仓库托管（https://github.com/HaloYu01/iJi），" +
+                "更新与安装包经 GitHub 与 Gitee 发布（https://gitee.com/HaloYu01/iJi）。" +
+                "公开源码仅供查阅与审计，仓库未声明开源许可协议：未附许可证时默认保留全部著作权权利，" +
+                "查看源码不等于获得使用、修改或再分发的授权。",
+            "本页下方列出的开源组件仅指第三方依赖与素材，不包括本应用自身的代码。",
         ),
     ),
     InfoSection(
@@ -350,6 +407,7 @@ val appLicenseSections: List<InfoSection> = listOf(
         paragraphs = listOf(
             "在遵守本条款的前提下，你可以：",
             "· 在个人设备上免费安装、使用本应用，用于个人或家庭记账；",
+            "· 查阅公开仓库中的源代码，用于学习、审计或评估；",
             "· 为备份目的保留安装包副本；",
             "· 在不修改、不收费、并注明来源的前提下，把官方发布的安装包原样分享给他人。",
         ),
@@ -394,15 +452,18 @@ val appLicenseSections: List<InfoSection> = listOf(
 
 // ── 隐私政策 ────────────────────────────────────────────────────────────
 
-/** 隐私政策生效日期；修订正文时请一并更新。 */
+/** 隐私政策生效日期：首次发布时定下，后续修订不再变动，仅更新 [privacyUpdatedDate]。 */
 const val privacyEffectiveDate = "2026-11-08"
+
+/** 隐私政策最近一次修订时间：每次修订正文当日更新。 */
+const val privacyUpdatedDate = "2026-12-13"
 
 /**
  * 隐私政策版本：正文、生效日期或数据处理方式变更时 +1。
  * 已同意的版本号存在 SettingsRepository.KEY_PRIVACY_AGREED_VERSION，
  * 小于此值的老用户下次启动会重新征求同意。
  */
-const val privacyPolicyVersion = 1
+const val privacyPolicyVersion = 2
 
 /** 对外联系邮箱：隐私政策、许可条款与「问题反馈」邮件共用。 */
 const val contactEmail = "yuhaod0106@163.com"
@@ -421,7 +482,7 @@ val privacySections: List<InfoSection> = listOf(
                 "说明本应用在安装与使用过程中如何处理你的信息。",
             "本应用为本地记账工具：不建立账号体系、不运营服务端、不接入广告、统计分析或崩溃上报 SDK。" +
                 "你的记账数据默认仅保存在设备本机，我们无法访问，也不会主动收集。",
-            "上述信息仅用于完成你在本应用内主动发起的记账、统计、备份、识别与更新等功能，" +
+            "上述信息仅用于完成你在本应用内主动发起的记账、统计、备份、识别、更新与内容展示等功能，" +
                 "不用于用户画像、精准营销或自动化决策。本政策适用于 i记 Android 客户端及其内置功能。",
         ),
     ),
@@ -440,7 +501,7 @@ val privacySections: List<InfoSection> = listOf(
     InfoSection(
         title = "三、系统权限与设备能力",
         paragraphs = listOf(
-            "· 互联网访问：仅用于第四节列出的四类连接。",
+            "· 互联网访问：仅用于第四节列出的各类连接。",
             "· 通知：用于周期记账提醒与识屏结果确认，由你授权，拒绝不影响记账。",
             "· 悬浮窗、无障碍服务与 Shizuku（可选）：仅在你主动开启「识屏记账」后使用。开启后可读取到达的通知文本、" +
                 "前台应用包名，或在你主动触发时截取一帧屏幕用于本机文字识别；通知文本与包名在本机内存解析，" +
@@ -458,17 +519,21 @@ val privacySections: List<InfoSection> = listOf(
         title = "四、信息何时会离开你的设备",
         paragraphs = listOf(
             "默认状态下，本应用不会向任何服务器发送你的记账数据。仅在下列由你主动开启或触发的情形下才发生网络传输：",
-            "(1) 检查更新：打开「检查更新」时，会向内置的更新源（Gitee Releases 接口）请求版本信息，" +
+            "(1) 检查更新：打开「更新」页（设置 → 关于）时，会向内置的更新源（GitHub 与 Gitee 的 Releases 接口）请求版本信息，" +
                 "并在你确认后下载安装包至应用私有目录。该请求不携带账单、账户或设备标识符，" +
                 "但接收方可能按其政策记录网络层信息（如 IP 地址）。",
-            "(2) 云端 AI 解析：默认使用本机规则与离线模型，不联网。仅当你自行填写并保存大模型 API 地址与密钥、" +
+            "(2) 内容数据拉取：应用启动后台与进入「赞赏」等页面时，会向发布方托管在 Gitee 上的只读配置地址" +
+                "请求公告、赞赏名单与开发进度等展示内容。该请求不携带账单、账户或设备标识符，" +
+                "结果仅保存在本机，失败时静默改用上次缓存或内置内容；" +
+                "接收方（Gitee）可能按其政策记录网络层信息（如 IP 地址）。",
+            "(3) 云端 AI 解析：默认使用本机规则与离线模型，不联网。仅当你自行填写并保存大模型 API 地址与密钥、" +
                 "且选择云端解析时，你输入的账单文本、语音转写文字、可选的小票图片（降采样）" +
                 "以及统计小结所需的聚合数据，才会发送至你所选择的服务商。" +
                 "该服务商为独立的数据处理方，其处理适用其自身隐私政策；部分服务商位于境外，选择即表示你知晓相应跨境传输。",
-            "(3) 网盘备份：仅在你填写 WebDAV 服务器信息并开启备份（自动备份默认关闭）后，" +
+            "(4) 网盘备份：仅在你填写 WebDAV 服务器信息并开启备份（自动备份默认关闭）后，" +
                 "才会上传使用 AES-256-GCM 加密的备份文件，密钥由本机 Android Keystore 管理。" +
                 "我们无法访问你的服务器，也无法解密该文件。",
-            "(4) 外部链接与邮件：点击发布页、开源项目链接或「问题反馈」会交由浏览器或邮件应用处理，受其各自政策约束。",
+            "(5) 外部链接与邮件：点击发布页、开源项目链接或「问题反馈」会交由浏览器或邮件应用处理，受其各自政策约束。",
             "除上述情形外，我们不接收、不留存你的任何记账数据。",
         ),
     ),
@@ -483,7 +548,7 @@ val privacySections: List<InfoSection> = listOf(
             "数据保留至你删除或卸载本应用为止。卸载或使用系统「清除数据」会删除应用私有数据；" +
                 "公共目录中的导出文件不会随之删除，需你手动清理。自动备份在应用私有目录最多保留 7 份，可手动删除。",
             "我们不保存可用于恢复的数据副本，恢复只能使用你自行导出的备份文件；" +
-                "请定期通过「数据与备份」导出，避免因设备丢失或卸载造成损失。",
+                "请定期通过「备份与同步」导出，避免因设备丢失或卸载造成损失。",
         ),
     ),
     InfoSection(
@@ -492,14 +557,14 @@ val privacySections: List<InfoSection> = listOf(
             "我们不出售、出租或向第三方共享你的个人信息，也不接入广告、统计、推送或用户画像 SDK。",
             "应用集成的第三方开源组件与 Google ML Kit 中文文字识别模型均在设备端运行，" +
                 "用于界面构建、数据持久化与离线识别，不向开发者回传你的内容；完整清单见「许可与授权」。",
-            "第四节所述的更新源、AI 服务商与 WebDAV 服务器，由应用发布方指定或由你自行配置，" +
+            "第四节所述的更新源、内容下发源（Gitee）、AI 服务商与 WebDAV 服务器，由应用发布方指定或由你自行配置，" +
                 "相关传输在你触发时直接发生，不属于我们向第三方共享数据的行为。",
         ),
     ),
     InfoSection(
         title = "七、你的权利与选择",
         paragraphs = listOf(
-            "· 查阅与导出：可在应用内查看全部账单，并通过「数据与备份」导出 JSON 或 CSV。",
+            "· 查阅与导出：可在应用内查看全部账单，并通过「备份与同步」导出 JSON 或 CSV。",
             "· 更正与删除：可编辑、删除单笔或指定区间的账单，删除账本与账户，清空导入历史、崩溃日志与网盘配置。",
             "· 撤回授权：可在系统设置关闭通知、悬浮窗、无障碍、麦克风等权限；" +
                 "也可在应用内关闭云端 AI 解析与自动备份，或清除已保存的密钥与凭据。",

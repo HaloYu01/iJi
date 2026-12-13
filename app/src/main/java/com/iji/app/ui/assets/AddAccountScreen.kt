@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -57,8 +58,11 @@ import com.iji.app.ui.components.IjiDialog
 import com.iji.app.ui.components.IjiFormCard
 import com.iji.app.ui.components.IjiFormDivider
 import com.iji.app.ui.components.IjiFormSectionTitle
+import com.iji.app.ui.components.IjiGlassBottomButton
+import com.iji.app.ui.components.glassBackdropRecord
+import com.iji.app.ui.components.ijiPageBottomPadding
 import com.iji.app.ui.components.IjiFormTextField
-import com.iji.app.ui.components.IjiPrimaryButton
+import com.iji.app.ui.components.rememberGlassBackdrop
 import com.iji.app.ui.components.IjiSwitchRow
 import com.iji.app.ui.components.IjiTextAction
 import com.iji.app.ui.components.LocalSnackbarController
@@ -312,75 +316,80 @@ fun AddAccountScreen(
             }
 
             else -> {
-                LazyColumn(
+                // 主操作钉底悬浮（同引导教程页）：按钮在页面里随转场滑入滑出，玻璃采样
+                // 只录内容列的局部层（不含按钮，无自采样递归）；底部不垫分隔线等块，
+                // 表单从按钮下穿过；键盘弹出时根 Column 的 imePadding 让位，按钮浮在键盘上
+                val contentGlass = rememberGlassBackdrop()
+                Box(
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxWidth()
-                        // 平板 / 横屏下表单限宽居中，不拉成超长输入框
-                        .widthIn(max = FORM_MAX_WIDTH)
-                        .align(Alignment.CenterHorizontally),
-                    contentPadding = PaddingValues(
-                        start = LocalDimens.current.screenPadding,
-                        end = LocalDimens.current.screenPadding,
-                        top = 16.dp,
-                        bottom = 24.dp,
-                    ),
+                        .fillMaxWidth(),
                 ) {
-                    item(key = "icon-name") {
-                        Box(Modifier.padding(bottom = 16.dp)) {
-                            IconNameCard(
-                                iconKey = iconKey,
-                                onPickIcon = { showIconPicker = true },
-                                name = name,
-                                onNameChange = { name = it.take(NAME_MAX) },
-                                nameError = nameError,
-                                nameLength = name.length,
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .glassBackdropRecord(contentGlass)
+                            // 平板 / 横屏下表单限宽居中，不拉成超长输入框
+                            .widthIn(max = FORM_MAX_WIDTH)
+                            .align(Alignment.TopCenter),
+                        contentPadding = PaddingValues(
+                            start = LocalDimens.current.screenPadding,
+                            end = LocalDimens.current.screenPadding,
+                            top = 16.dp,
+                            // 底部让出悬浮按钮高度：滚到底时备注卡完整可见
+                            bottom = ijiPageBottomPadding(96.dp),
+                        ),
+                    ) {
+                        item(key = "icon-name") {
+                            Box(Modifier.padding(bottom = 16.dp)) {
+                                IconNameCard(
+                                    iconKey = iconKey,
+                                    onPickIcon = { showIconPicker = true },
+                                    name = name,
+                                    onNameChange = { name = it.take(NAME_MAX) },
+                                    nameError = nameError,
+                                    nameLength = name.length,
+                                    focus = focus,
+                                )
+                            }
+                        }
+                        item(key = "balance") {
+                            Box(Modifier.padding(bottom = 16.dp)) {
+                                BalanceCard(
+                                    isEditing = isEditing,
+                                    balanceInput = balanceInput,
+                                    onBalanceChange = { balanceInput = sanitizeAmountInput(it) },
+                                    focus = focus,
+                                    includeInNetWorth = includeInNetWorth,
+                                    onIncludeChange = { includeInNetWorth = it },
+                                )
+                            }
+                        }
+                        item(key = "subname") {
+                            SubNameCard(
+                                subName = subName,
+                                onSubNameChange = { subName = it.take(SUB_NAME_MAX) },
                                 focus = focus,
+                                onSubmit = { submit() },
                             )
                         }
                     }
-                    item(key = "balance") {
-                        Box(Modifier.padding(bottom = 16.dp)) {
-                            BalanceCard(
-                                isEditing = isEditing,
-                                balanceInput = balanceInput,
-                                onBalanceChange = { balanceInput = sanitizeAmountInput(it) },
-                                focus = focus,
-                                includeInNetWorth = includeInNetWorth,
-                                onIncludeChange = { includeInNetWorth = it },
-                            )
-                        }
-                    }
-                    item(key = "subname") {
-                        SubNameCard(
-                            subName = subName,
-                            onSubNameChange = { subName = it.take(SUB_NAME_MAX) },
-                            focus = focus,
-                            onSubmit = { submit() },
-                        )
-                    }
-                }
 
-                // 底部主操作（唯一入口，键盘弹出时随之上浮）
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.background),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    IjiFormDivider(startPadding = 0.dp)
-                    IjiPrimaryButton(
+                    IjiGlassBottomButton(
                         text = when {
                             submitting -> "保存中…"
                             isEditing -> "保存修改"
                             else -> "创建账户"
                         },
-                        onClick = { submit() },
                         enabled = canSubmit,
+                        onClick = { submit() },
+                        backdrop = contentGlass.backdrop,
                         modifier = Modifier
+                            .align(Alignment.BottomCenter)
                             .widthIn(max = FORM_MAX_WIDTH)
-                            .fillMaxWidth()
-                            .padding(horizontal = LocalDimens.current.screenPadding, vertical = 12.dp),
+                            .padding(horizontal = LocalDimens.current.screenPadding)
+                            .navigationBarsPadding()
+                            .padding(bottom = 10.dp),
                     )
                 }
             }

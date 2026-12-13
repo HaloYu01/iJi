@@ -39,6 +39,7 @@ import com.iji.app.ui.components.IjiTextAction
 import com.iji.app.ui.components.StateView
 import com.iji.app.ui.components.SubPageTopBar
 import com.iji.app.ui.components.formatMoney
+import com.iji.app.ui.components.ijiPageBottomPadding
 import com.iji.app.ui.theme.LocalDimens
 import com.iji.app.ui.theme.Radius
 import com.iji.app.ui.theme.TextSecondary
@@ -118,7 +119,7 @@ private fun OrderDetailContent(
             start = LocalDimens.current.screenPadding,
             end = LocalDimens.current.screenPadding,
             top = 4.dp,
-            bottom = 32.dp,
+            bottom = ijiPageBottomPadding(32.dp),
         ),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -144,7 +145,7 @@ private fun OrderDetailContent(
                 Text(
                     formatMoney(tx.amountCents),
                     style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.Medium,
                     maxLines = 1,
                 )
                 Spacer(Modifier.height(4.dp))
@@ -168,7 +169,7 @@ private fun OrderDetailContent(
                 Text(
                     tx.borrowOrderStatus.label(direction),
                     style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Medium,
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(

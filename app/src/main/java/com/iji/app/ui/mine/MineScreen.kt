@@ -1,7 +1,11 @@
 package com.iji.app.ui.mine
 import com.iji.app.ui.components.LocalSnackbarController
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.iji.app.MainViewModel
 import com.iji.app.lock.AppLockManager
+import com.iji.app.ui.effects.ambient.cardAmbient
+import com.iji.app.ui.util.sharedMainViewModel
 import com.iji.app.ui.Routes
 import com.iji.app.ui.theme.LocalDimens
 import com.iji.app.ui.theme.Radius
@@ -11,6 +15,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.layout.ContentScale
@@ -22,6 +27,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import com.iji.app.ui.components.topbar.LiquidTopBarButton
 import com.iji.app.ui.components.topbar.topBarContentInset
 import com.iji.app.ui.components.topbar.rememberTopBarScrollBehavior
@@ -29,6 +35,7 @@ import com.iji.app.ui.components.IjiDialog
 import com.iji.app.ui.components.RowLeadingIcon
 import com.iji.app.ui.components.IjiTopBar
 import com.iji.app.ui.components.ijiTopBarContentPadding
+import com.iji.app.ui.components.ijiPageBottomPadding
 import com.iji.app.ui.components.ijiTopBarRecordHeight
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
@@ -41,6 +48,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -51,14 +60,9 @@ import com.iji.app.ui.components.IjiTopBarHeight
 import com.iji.app.ui.components.IjiTrailingIcon
 import com.iji.app.ui.components.ijiTopBarSafeTopPadding
 import com.iji.app.ui.theme.TextSecondary
-import com.iji.app.ui.theme.AppleSeparator
-import com.iji.app.ui.theme.AppleGreen
-import com.iji.app.ui.theme.AppleIndigo
-import com.iji.app.ui.theme.AppleOrange
 import com.iji.app.ui.theme.ApplePurple
 import com.iji.app.ui.components.GlassIcons
 import com.iji.app.ui.theme.MiuixPrimary
-import com.iji.app.ui.theme.MiuixPrimaryDark
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.basic.ArrowRight
@@ -66,14 +70,13 @@ import top.yukonga.miuix.kmp.icon.extended.ChevronBackward
 import top.yukonga.miuix.kmp.icon.extended.Copy
 import top.yukonga.miuix.kmp.icon.extended.Download
 import top.yukonga.miuix.kmp.icon.extended.GridView
-import top.yukonga.miuix.kmp.icon.extended.Help
 import top.yukonga.miuix.kmp.icon.extended.Info
 import top.yukonga.miuix.kmp.icon.extended.Lock
 import top.yukonga.miuix.kmp.icon.extended.Months
 import top.yukonga.miuix.kmp.icon.extended.Notes
 import top.yukonga.miuix.kmp.icon.extended.Pin
 import top.yukonga.miuix.kmp.icon.extended.Refresh
-import top.yukonga.miuix.kmp.icon.extended.Send
+import top.yukonga.miuix.kmp.icon.extended.Update
 import top.yukonga.miuix.kmp.icon.extended.Weeks
 
 /**
@@ -88,6 +91,7 @@ fun MineScreen(
      * P1 把入口从 6 个增加到 14 个，具名回调会膨胀到无法维护，故改为传路由常量。
      */
     onNavigate: (route: String) -> Unit = {},
+    viewModel: MainViewModel = sharedMainViewModel(),
 ) {
     val context = LocalContext.current
     val snackbar = LocalSnackbarController.current
@@ -99,6 +103,10 @@ fun MineScreen(
 
     // 密码保护行的右侧状态摘要：不点进二级页也能看到是否开启
     val lockSummary = if (AppLockManager.isEnabled(context)) "已开启" else "未开启"
+
+    // 身份卡统计（跨账本全局口径）：Room Flow 自动响应增删改，切走 5 秒后自动停流
+    val bookkeepingDays by viewModel.bookkeepingDays.collectAsStateWithLifecycle()
+    val transactionCount by viewModel.transactionCount.collectAsStateWithLifecycle()
 
     // 头像图片选择：Photo Picker 选图后经路由进入「调整头像」独立子页（缩放/移动 → 确定裁剪保存），
     // 不直接写 URI —— 裁剪结果落盘到应用私有目录，不依赖相册 URI 的持久授权
@@ -158,73 +166,94 @@ fun MineScreen(
                 top = ijiTopBarContentPadding(),
                 start = extraHorizontal,
                 end = extraHorizontal,
-                bottom = 32.dp,
+                bottom = ijiPageBottomPadding(32.dp),
             ),
-            // 组间统一 12dp（「上一张卡片底边 → 下一个小标题文字」的留白，实测约 17dp）。
-            // 注意：小标题与**自己这张卡片**之间的间距不在这里，而是由 SettingsGroup 里
-            // SmallTitle 的 insideMargin.bottom 给（见那里的注释），两者别混。
+            // 组间统一 12dp：设置页不渲染分组小标题（行名自明），组与组就是卡片与卡片间的留白。
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // 头像 + 昵称：点击即可修改
+            // 身份卡（参考图横向布局，卡色与设置分组统一 = surface + Radius.xxl）：
             // - 头像：点击头像本身调起系统 Photo Picker → 「调整头像」子页缩放/移动/确定
-            // - 昵称：点击弹 IjiDialog 输入
+            // - 昵称：点击弹 IjiDialog 输入；统计两行只展示，整卡不吃点击（与「设为当前」同口径）
             // 两者都写 ProfileState（mutableStateOf），改完本处立即重组，无需手动刷新
             item {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = LocalDimens.current.screenPadding),
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                        // 与顶栏大标题之间额外拉开一档，避免首卡贴着标题
+                        .padding(
+                            start = LocalDimens.current.screenPadding,
+                            top = 8.dp,
+                            end = LocalDimens.current.screenPadding,
+                        ),
                 ) {
-                    // 整块可点击（无右下角角标），点击调起选图
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .clickable {
-                                avatarLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                )
-                            },
-                        contentAlignment = Alignment.Center,
+                    // 与下方分组同一张卡（SettingsCard = surface + Radius.xxl），圆角自然一致；
+                    // 四周氛围：常驻光影——左上受光、右下投影、斜向反光带，静态无动画
+                    SettingsCard(
+                        modifier = Modifier.cardAmbient(cornerRadius = Radius.xxl),
                     ) {
-                        AvatarImage(uri = ProfileState.avatarUri, size = 80.dp)
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        text = ProfileState.nickname.ifBlank { "点击设置昵称" },
-                        style = MaterialTheme.typography.titleMedium,
-                        color = if (ProfileState.nickname.isBlank()) TextSecondary else MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .clickable {
-                                nicknameInput = ProfileState.nickname
-                                showNicknameDialog = true
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        avatarLauncher.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                AvatarImage(uri = ProfileState.avatarUri, size = 80.dp)
                             }
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                    )
-                    // 头像区与首个分组之间留出适度呼吸空间（组间距 12dp 之外再加一点）
-                    Spacer(Modifier.height(8.dp))
+                            Spacer(Modifier.width(16.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = ProfileState.nickname.ifBlank { "点击设置昵称" },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (ProfileState.nickname.isBlank()) TextSecondary else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            nicknameInput = ProfileState.nickname
+                                            showNicknameDialog = true
+                                        }
+                                        .padding(vertical = 2.dp),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                IdentityStatLine("记账天数", bookkeepingDays)
+                                Spacer(Modifier.height(6.dp))
+                                IdentityStatLine("交易笔数", transactionCount)
+                            }
+                        }
+                    }
                 }
             }
 
             // 分组重排（P1 分组重排的后续收口）：
-            // 1) 「时间设置」（仅 3 项）并入「偏好设置」子页；「数据管理」并入「备份与恢复」并改名「数据与备份」
+            // 1) 「时间设置」（仅 3 项）并入「偏好设置」子页；「数据管理」并入「备份与恢复」并改名「备份与同步」
             //    —— 两个低频子页不再单独占一行；
             // 2) 「密码保护」从「其他」挪进「偏好」（安全偏好），「其他」改名「关于」，不再是大杂烩；
             // 3) 「周期账单」归入「预算与账单」（它生成账单，不是识别类自动化），「自动化」只剩
-            //    自动记账 / AI 记账这对识别类功能，语义更干净。
+            //    自动记账 / AI 记账这对识别类功能，语义更干净；
+            // 4) 账单的进出与清理收进「账单管理」页（原账单导入/导出，并入批量删除），入口在本组
+            //    ——都不是备份，「备份与同步」组只剩备份本体。
             //
             // 左图标：颜色按**分组**给（6 组 6 色），不是逐行一色 ——
-            // 记账=主色蓝 / 预算与账单=靛 / 自动化=紫 / 数据与备份=绿 / 偏好=橙 / 关于=浅蓝。
+            // 记账=蓝 / 预算与账单=绿 / 自动化=紫 / 备份与同步=橙 / 偏好=红 / 关于=灰。
             // 换图标前先按 `reference_miuix_icon_enum` 的方式枚举可用名，别猜。
             item {
                 SettingsGroup(
-                    title = "记账",
-                    accent = MiuixPrimary,
+                    accent = AccentBlue,
                     modifier = Modifier.padding(horizontal = LocalDimens.current.screenPadding),
                 ) {
                     SettingsRow(MiuixIcons.GridView, "分类管理") { onNavigate(Routes.CATEGORY_MANAGE) }
-                    SettingsRow(GlassIcons.Wallet, "账本管理") { onNavigate(Routes.LEDGER_MANAGE) }
                     SettingsRow(MiuixIcons.Copy, "记账模板") { onNavigate(Routes.TEMPLATE_MANAGE) }
                     SettingsRow(MiuixIcons.Pin, "标签管理") { onNavigate(Routes.TAG_MANAGE) }
                 }
@@ -232,20 +261,18 @@ fun MineScreen(
 
             item {
                 SettingsGroup(
-                    title = "预算与账单",
-                    accent = AppleIndigo,
+                    accent = AccentGreen,
                     modifier = Modifier.padding(horizontal = LocalDimens.current.screenPadding),
                 ) {
                     SettingsRow(MiuixIcons.Months, "预算") { onNavigate(Routes.BUDGET) }
                     SettingsRow(MiuixIcons.Weeks, "周期账单") { onNavigate(Routes.RECURRING_MANAGE) }
-                    SettingsRow(MiuixIcons.Send, "应收 / 垫付") { onNavigate(Routes.REIMBURSE_MANAGE) }
+                    SettingsRow(MiuixIcons.Download, "账单管理", summary = "导入 / 导出 / 清理") { onNavigate(Routes.BILL_IMPORT) }
                 }
             }
 
             item {
                 SettingsGroup(
-                    title = "自动化",
-                    accent = ApplePurple,
+                    accent = AccentPurple,
                     modifier = Modifier.padding(horizontal = LocalDimens.current.screenPadding),
                 ) {
                     SettingsRow(MiuixIcons.Refresh, "自动记账") { onNavigate(Routes.AUTO_BOOKKEEPING) }
@@ -257,25 +284,18 @@ fun MineScreen(
 
             item {
                 SettingsGroup(
-                    title = "数据与备份",
-                    accent = AppleGreen,
+                    accent = AccentOrange,
                     modifier = Modifier.padding(horizontal = LocalDimens.current.screenPadding),
                 ) {
-                    SettingsRow(GlassIcons.Cloud, "数据与备份") {
+                    SettingsRow(GlassIcons.Cloud, "备份与同步") {
                         onNavigate(Routes.BACKUP_SETTINGS)
                     }
-                    SettingsRow(
-                        MiuixIcons.Download,
-                        "账单导入/导出",
-                        summary = "CSV / 截图",
-                    ) { onNavigate(Routes.BILL_IMPORT) }
                 }
             }
 
             item {
                 SettingsGroup(
-                    title = "偏好",
-                    accent = AppleOrange,
+                    accent = AccentRed,
                     modifier = Modifier.padding(horizontal = LocalDimens.current.screenPadding),
                 ) {
                     SettingsRow(GlassIcons.Theme, "偏好设置") { onNavigate(Routes.PREFERENCES) }
@@ -285,12 +305,11 @@ fun MineScreen(
 
             item {
                 SettingsGroup(
-                    title = "关于",
-                    accent = MiuixPrimaryDark,
+                    accent = AccentGray,
                     modifier = Modifier.padding(horizontal = LocalDimens.current.screenPadding),
                 ) {
-                    SettingsRow(MiuixIcons.Help, "引导教程") { onNavigate(Routes.GUIDE_TUTORIAL) }
-                    SettingsRow(GlassIcons.CircleDiamondFill, "捐赠支出") { onNavigate(Routes.DONATION) }
+                    SettingsRow(MiuixIcons.Update, "更新", summary = "检查新版本") { onNavigate(Routes.UPDATE) }
+                    SettingsRow(GlassIcons.CircleDiamondFill, "赞赏开发者") { onNavigate(Routes.DONATION) }
                     SettingsRow(MiuixIcons.Info, "关于应用") { onNavigate(Routes.ABOUT) }
                 }
             }
@@ -332,7 +351,23 @@ fun MineScreen(
             Modifier.fillMaxWidth(),
         )
     }
+}
 
+/**
+ * 身份卡统计行：灰标签 + 正文色数值。标签同为四字（记账天数/交易笔数），数值天然左对齐。
+ */
+@Composable
+private fun IdentityStatLine(label: String, value: Int) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, fontSize = 13.5.sp, color = TextSecondary)
+        Spacer(Modifier.width(10.dp))
+        Text(
+            "$value",
+            style = MaterialTheme.typography.bodyMedium,
+            fontSize = 13.5.sp,
+            color = TextSecondary,
+        )
+    }
 }
 
 /**
@@ -361,21 +396,50 @@ private fun AvatarImage(uri: String, size: androidx.compose.ui.unit.Dp) {
     )
 }
 
-/** 默认字母头像（无自定义图片 / 加载失败兜底） */
+/**
+ * 默认头像（无自定义图片 / 加载失败兜底）：品牌渐变玻璃球 + 白色 i 字标。
+ * 高光、暗角、内描边都画在圆内，不依赖外部 backdrop；深浅色共用同一套品牌渐变，
+ * 字号随直径缩放，同一颗球在任意尺寸都成立。
+ */
 @Composable
 private fun DefaultLetterAvatar(size: androidx.compose.ui.unit.Dp) {
+    val px = with(LocalDensity.current) { size.toPx() }
     Box(
         modifier = Modifier
             .size(size)
             .clip(CircleShape)
-            .background(AppleSeparator),
+            .background(Brush.linearGradient(listOf(MiuixPrimary, ApplePurple)))
+            .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape),
         contentAlignment = Alignment.Center,
     ) {
+        // 左上柔光 + 右下暗角：给圆面一点球面立体感，避免纯渐变显得塑料
+        Box(
+            modifier = Modifier
+                .size(size)
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(Color.White.copy(alpha = 0.30f), Color.Transparent),
+                        center = Offset(px * 0.30f, px * 0.22f),
+                        radius = px * 0.80f,
+                    ),
+                ),
+        )
+        Box(
+            modifier = Modifier
+                .size(size)
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.16f)),
+                        center = Offset(px * 0.50f, px * 1.15f),
+                        radius = px * 0.85f,
+                    ),
+                ),
+        )
         Text(
             "i",
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.Bold,
-            color = TextSecondary,
+            fontSize = (size.value * 0.42f).sp,
+            fontWeight = FontWeight.SemiBold,
+            color = Color.White,
         )
     }
 }
@@ -396,37 +460,34 @@ private fun SettingsCard(
     }
 }
 
+// 设置入口六色板（对齐 Nexio SettingsAccents）：高饱和现代色，一组一色不重复
+private val AccentBlue = Color(0xFF3482FF)
+private val AccentGreen = Color(0xFF1DCD3A)
+private val AccentPurple = Color(0xFF7767F9)
+private val AccentRed = Color(0xFFFA382E)
+private val AccentOrange = Color(0xFFFF8A00)
+private val AccentGray = Color(0xFF8C9DB0)
+
 /**
  * 组内左图标的统一语义色：由 [SettingsGroup] 的 `accent` 提供，行自身不必重复传参 ——
  * 目的是"一组一个色"而不是 14 行各自一色（后者会变成一张要逐项维护的色板）。
  */
-private val LocalSettingsAccent = compositionLocalOf { MiuixPrimary }
+private val LocalSettingsAccent = compositionLocalOf { AccentBlue }
 
 /**
- * 一个设置分组：小标题 + 卡片。
- * 两段间距分开控制：标题与卡片之间 = [top.yukonga.miuix.kmp.basic.SmallTitle] 的
- * `insideMargin.bottom`（10dp）；组与组之间 = 外层 LazyColumn 的 `spacedBy`（12dp）。
+ * 一个设置分组：仅一张卡片，**不渲染分组小标题**（行名自明，组与组靠外层 LazyColumn
+ * 的 12dp 卡片间距分隔，页面更干净）。
  *
  * @param accent 本组左图标的语义色，经 [LocalSettingsAccent] 下发到组内每个 [SettingsRow]
  */
 @Composable
 private fun SettingsGroup(
-    title: String,
     accent: Color,
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    Column(modifier = modifier) {
-        top.yukonga.miuix.kmp.basic.SmallTitle(
-            text = title,
-            // 只留「标题 → 自己这张卡片」的间距：insideMargin 的 start/end 会破坏标题与卡片
-            // 左边缘的对齐，所以置 0；bottom = 10dp 让文字不再贴着白块（原来 0 时文字底边到
-            // 卡片顶边只有约 5dp，视觉上就是压在卡片上）。组与组之间的距离由 LazyColumn 给。
-            insideMargin = PaddingValues(bottom = 10.dp),
-        )
-        CompositionLocalProvider(LocalSettingsAccent provides accent) {
-            SettingsCard(content = content)
-        }
+    CompositionLocalProvider(LocalSettingsAccent provides accent) {
+        SettingsCard(modifier = modifier, content = content)
     }
 }
 
@@ -451,7 +512,8 @@ private fun SettingsRow(
         RowLeadingIcon(icon, LocalSettingsAccent.current)
         Text(
             title,
-            style = MaterialTheme.typography.bodyLarge,
+            // 与 IjiSettingsRow 同口径：Nexio 设置行标题为 17sp Medium
+            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp, fontWeight = FontWeight.Medium),
             modifier = Modifier.weight(1f),
         )
         if (summary != null) {

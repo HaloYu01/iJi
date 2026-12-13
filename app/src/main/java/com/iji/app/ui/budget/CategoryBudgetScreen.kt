@@ -30,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -42,6 +43,7 @@ import com.iji.app.data.model.BudgetPeriodType
 import com.iji.app.data.model.BudgetProgress
 import com.iji.app.data.model.Category
 import com.iji.app.data.repository.CategoryCatalog
+import com.iji.app.data.repository.SettingsRepository
 import com.iji.app.ui.components.CategoryIconImage
 import com.iji.app.ui.components.IjiDialog
 import com.iji.app.ui.components.formatMoney
@@ -82,7 +84,10 @@ fun CategoryBudgetScreen(
 
     // 各分类的进度快照：spentCents 要走 DAO，只能在协程里算，结果落到 state 供 UI 读
     var progressMap by remember { mutableStateOf<Map<String, BudgetProgress>>(emptyMap()) }
-    LaunchedEffect(budgets, ledger, categories.size) {
+    // 周期边界要跟全局周/月起点一致（此前漏传导致本页与首页预算口径不一致）
+    val weekStart = SettingsRepository.getWeekStartDay(LocalContext.current)
+    val monthStart = SettingsRepository.getMonthStartDay(LocalContext.current)
+    LaunchedEffect(budgets, ledger, categories.size, weekStart, monthStart) {
         val map = LinkedHashMap<String, BudgetProgress>()
         budgets
             .filter {
@@ -91,7 +96,7 @@ fun CategoryBudgetScreen(
                     it.enabled
             }
             .forEach { b ->
-                val period = BudgetCalculator.periodOf(b)
+                val period = BudgetCalculator.periodOf(b, weekStartDay = weekStart, monthStartDay = monthStart)
                 val ids = listOf(b.categoryId) +
                     CategoryCatalog.expenses.filter { it.parentId == b.categoryId }.map { it.id }
                 val spent = ids.sumOf { id -> repo.spentCents(b.copy(categoryId = id), period) }
@@ -133,7 +138,7 @@ fun CategoryBudgetScreen(
                 Text(
                     "分类预算",
                     style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Medium,
                 )
             }
             Spacer(Modifier.width(40.dp))

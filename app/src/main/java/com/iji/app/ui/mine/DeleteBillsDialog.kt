@@ -36,15 +36,16 @@ import com.iji.app.ui.components.DateTimePickerDialog
 import com.iji.app.ui.components.IjiDialog
 import com.iji.app.ui.components.LocalSnackbarController
 import com.iji.app.ui.theme.AppleRed
-import com.iji.app.ui.theme.AppleTertiaryBackground
 import com.iji.app.ui.theme.MiuixPrimary
 import com.iji.app.ui.theme.Radius
 import com.iji.app.ui.theme.TextSecondary
 import top.yukonga.miuix.kmp.basic.SnackbarDuration
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Months
+import androidx.compose.ui.platform.LocalContext
+import com.iji.app.data.model.MonthStart
+import com.iji.app.data.repository.SettingsRepository
 import java.time.LocalDate
-import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 import com.iji.app.ui.util.sharedMainViewModel
 
@@ -80,6 +81,7 @@ fun DeleteBillsDialog(
 ) {
     val snackbar = LocalSnackbarController.current
     val ledger by viewModel.currentLedger.collectAsStateWithLifecycle()
+    val monthStartDay = SettingsRepository.getMonthStartDay(LocalContext.current)
 
     // 0 = 单日，1 = 整月，2 = 自定义区间，3 = 全部
     var scope by remember { mutableIntStateOf(0) }
@@ -114,9 +116,9 @@ fun DeleteBillsDialog(
     /** 当前条件对应的日期区间（闭区间）；「全部账单」模式返回 null */
     fun currentRange(): Pair<LocalDate, LocalDate>? = when (scope) {
         0 -> singleDay to singleDay
-        1 -> {
-            val ym = YearMonth.of(monthDay.year, monthDay.monthValue)
-            ym.atDay(1) to ym.atEndOfMonth()
+        // 整月 = 口径月（与首页/统计的「月」一致，否则口径月的月初几天删不到）
+        1 -> MonthStart.range(MonthStart.anchorOf(monthDay, monthStartDay), monthStartDay).let {
+            it.start to it.endInclusive
         }
         2 -> rangeStart to rangeEnd
         else -> null
@@ -282,7 +284,7 @@ private fun ScopeChip(
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(Radius.xl))
-            .background(if (selected) MiuixPrimary.copy(alpha = 0.14f) else AppleTertiaryBackground)
+            .background(if (selected) MiuixPrimary.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant)
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 9.dp),
         contentAlignment = Alignment.Center,
@@ -303,7 +305,7 @@ private fun DateRow(label: String, value: String, onClick: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(Radius.lg))
-            .background(AppleTertiaryBackground)
+            .background(MaterialTheme.colorScheme.surfaceVariant)
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,

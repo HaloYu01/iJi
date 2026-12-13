@@ -65,10 +65,6 @@ class HomeViewModel(private val app: MainViewModel) : ViewModel() {
     fun deleteBillsByIds(ids: Collection<Long>, onResult: (DeleteBillsOutcome) -> Unit) =
         app.deleteBillsByIds(ids, onResult)
 
-    /** 多选批量改分类；[onResult] 传受影响笔数，-1 表示失败 */
-    fun updateBillsCategory(ids: Collection<Long>, categoryId: String, onResult: (Int) -> Unit) =
-        app.updateBillsCategory(ids, categoryId, onResult)
-
     /** 导出所选账单为 CSV 时复用 BackupRepository 的序列化 */
     fun toCsv(transactions: List<Transaction>) =
         app.backupRepository.toCsv(transactions, com.iji.app.data.model.CurrencyDisplay.current.code)

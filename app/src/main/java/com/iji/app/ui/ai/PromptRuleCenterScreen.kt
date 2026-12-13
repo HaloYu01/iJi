@@ -13,11 +13,15 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -38,13 +42,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.iji.app.accessibility.AutoBookkeepingPrefs
@@ -53,29 +60,40 @@ import com.iji.app.ai.AiPromptKind
 import com.iji.app.ai.LocalRule
 import com.iji.app.ai.LocalRuleStore
 import com.iji.app.ui.components.IjiDialog
+import com.iji.app.ui.components.IjiSegmentedRow
 import com.iji.app.ui.components.IjiSettingsDivider
 import com.iji.app.ui.components.IjiSettingsSection
 import com.iji.app.ui.components.IjiTextAction
 import com.iji.app.ui.components.LocalSnackbarController
 import com.iji.app.ui.components.ijiTopBarContentPadding
+import com.iji.app.ui.components.ijiPageBottomPadding
 import com.iji.app.ui.mine.MineSubPage
 import com.iji.app.ui.theme.LocalDimens
+import com.iji.app.ui.theme.Radius
 import com.iji.app.ui.theme.TextSecondary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CardDefaults
+import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.ChevronForward
+
+/** 规则区 chip 的三个视图标签（rememberSaveable 存字符串，进程重建 / 返回本页都停在原视图） */
+private const val RULE_TAB_CUSTOM = "自建规则"
+private const val RULE_TAB_BUILTIN = "内置规则"
+private const val RULE_TAB_IO = "导入导出"
 
 /**
  * 「提示词与规则」总览页（参照 AutoAccounting 的「提示词管理」+「分类规则」列表）。
  *
  * 三个板块（标题即分类，与「我的」页同一套 SmallTitle + 分组卡节奏）：
- * 1. **AI 提示词**：5 种各一行，摘要显示自定义内容预览（自定义时截前 48 字，对齐参考项目的
- *    `prompt.take(100)`）；AI 未配 Key 时卡片顶部给一条「暂不生效」提示；
- * 2. **本地识别规则**：与「我的」页同款的一张分组卡——自建规则在上（**行内长按拖拽排序**，
- *    顺序即并列命中时的优先级，拖拽机制同资产页账户组卡）、「新增规则」入口、内置规则折叠、
- *    导出 / 导入 / 恢复内置；
+ * 1. **AI 提示词**：5 种各一行，摘要显示自定义内容预览（自定义时截前 48 字）；AI 未配 Key
+ *    时卡片顶部给一条「暂不生效」提示；
+ * 2. **规则**：自建 / 内置 / 导入导出三视图合并为一张卡，顶部 [IjiSegmentedRow] chip 切换，
+ *    组标题只留「规则」；自建长按拖拽排序（顺序即并列命中时的优先级），内置规则仍是
+ *    独立页 [BuiltinRulesScreen]（13 条出厂规则 + 右上角恢复/同步动作），tab 里只留一行入口；
  * 3. **备注格式**：识屏 / 通知落账时备注的模板（占位符 + 预览 + 校验）。2026-11-10 从
  *    自动记账页迁来，与提示词、识别规则同属「文本规则」类配置，改一项即时写盘。
  */
@@ -85,6 +103,8 @@ fun PromptRuleCenterScreen(
     onOpenPrompt: (AiPromptKind) -> Unit,
     onOpenRule: (ruleId: String) -> Unit,
     onCreateRule: () -> Unit,
+    onOpenBuiltinRules: () -> Unit,
+    onNavigateAi: () -> Unit,
 ) {
     val context = LocalContext.current
     val snackbar = LocalSnackbarController.current
@@ -99,9 +119,7 @@ fun PromptRuleCenterScreen(
     var rules by remember { mutableStateOf(LocalRuleStore.rules(context)) }
     /** 每种提示词的自定义文本（空串 = 默认） */
     var customs by remember { mutableStateOf(readCustoms()) }
-    var showRestore by remember { mutableStateOf(false) }
     var pendingImport by remember { mutableStateOf<String?>(null) }
-    var builtinsOpen by rememberSaveable { mutableStateOf(false) }
     /** 备注模板：与提示词/规则一样，改一项即时写盘，不做「保存」按钮 */
     var template by remember { mutableStateOf(AutoBookkeepingPrefs.noteTemplate(context)) }
     val unknownPlaceholders = remember(template) {
@@ -208,31 +226,37 @@ fun PromptRuleCenterScreen(
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = LocalDimens.current.screenPadding)
-                .padding(top = ijiTopBarContentPadding(), bottom = 32.dp),
+                .padding(top = ijiTopBarContentPadding(), bottom = ijiPageBottomPadding(32.dp)),
             // 组间距与设置页一致；标题→卡片由 SmallTitle 自己给 10dp，不再叠加在这里
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             // ── 1. AI 提示词：全部走联网大模型 ──
             IjiSettingsSection("AI 提示词") {
                 if (!AiConfig.aiReady(context)) {
-                    // 对齐参考项目的「AI 不可用时提示词不生效」：不置灰（允许提前写），
-                    // 但必须让用户知道改了暂时不会生效
-                    Text(
-                        "未配置 AI Key：AI 提示词可以编辑，配置后自动生效",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
-                    )
+                    // 不置灰（允许提前写）；一句话说明 + 直达配置的入口
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            "未配置 AI Key，配置后生效",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary,
+                            modifier = Modifier.weight(1f),
+                        )
+                        IjiTextAction(text = "去配置", compact = true, onClick = onNavigateAi)
+                    }
                     IjiSettingsDivider()
                 }
                 AiPromptKind.entries.forEachIndexed { index, kind ->
-                    val custom = customs[kind].orEmpty()
-                    // 自定义时摘要给内容预览（对齐参考项目 prompt.take(100)），默认时给说明
-                    val summary = if (custom.isBlank()) {
-                        "默认"
-                    } else {
-                        custom.replace('\n', ' ').let { it.take(48) + if (it.length > 48) "…" else "" }
-                    }
+                    // 默认态只留标题（用途说明在编辑页）；自定义时才显示内容预览
+                    val summary = customs[kind].orEmpty()
+                        .takeIf { it.isNotBlank() }
+                        ?.replace('\n', ' ')
+                        ?.let { "自定义 · " + it.take(48) + if (it.length > 48) "…" else "" }
+                        .orEmpty()
                     RuleRow(
                         title = kind.title,
                         summary = summary,
@@ -242,102 +266,92 @@ fun PromptRuleCenterScreen(
                 }
             }
 
-            // ── 2. 本地识别规则：离线关键词匹配，与 AI 提示词互不相干 ──
-            IjiSettingsSection("本地识别规则") {
-                // 自建规则行（行内长按拖拽）；「自动 · ××」是记忆规则（AI 结果卡勾选生成）
-                order.forEachIndexed { index, rule ->
-                    val dragging = draggingId == rule.id
-                    val startDrag = rememberUpdatedState<() -> Unit> {
-                        draggingId = rule.id
-                        dragOffset = 0f
-                    }
-                    val dragBy = rememberUpdatedState<(Float) -> Unit> { dy -> handleDrag(rule.id, dy) }
-                    val endDrag = rememberUpdatedState<() -> Unit> { finishDrag() }
-                    SortableRuleRow(
-                        rule = rule,
-                        onClick = { onOpenRule(rule.id) },
-                        modifier = Modifier
-                            .onGloballyPositioned { rowHeights[rule.id] = it.size.height }
-                            .zIndex(if (dragging) 1f else 0f)
-                            .graphicsLayer {
-                                translationY = if (dragging) dragOffset else 0f
-                                shadowElevation = if (dragging) 12.dp.toPx() else 0f
-                            }
-                            .pointerInput(rule.id) {
-                                detectDragGesturesAfterLongPress(
-                                    onDragStart = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        startDrag.value()
-                                    },
-                                    onDrag = { change, amount ->
-                                        change.consume()
-                                        dragBy.value(amount.y)
-                                    },
-                                    onDragEnd = { endDrag.value() },
-                                    onDragCancel = { endDrag.value() },
-                                )
-                            },
-                    )
-                    IjiSettingsDivider()
-                }
-                RuleRow(title = "新增规则", summary = "", onClick = onCreateRule)
-                IjiSettingsDivider()
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { builtinsOpen = !builtinsOpen }
-                        .padding(horizontal = 20.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+            // ── 2. 规则：自建 / 内置 / 导入导出三块合一，chip 切换，组标题只留「规则」──
+            // chip 悬在标题与卡片之间；内置规则仍走独立页（13 条出厂规则 + 右上角恢复/同步
+            // 动作），tab 里只留一行入口，避免卡片被压得过长
+            var ruleTab by rememberSaveable { mutableStateOf(RULE_TAB_CUSTOM) }
+            Column {
+                SmallTitle(text = "规则", insideMargin = PaddingValues(bottom = 10.dp))
+                IjiSegmentedRow(
+                    options = listOf(RULE_TAB_CUSTOM, RULE_TAB_BUILTIN, RULE_TAB_IO),
+                    selected = ruleTab,
+                    onSelect = { ruleTab = it },
+                )
+                Spacer(Modifier.height(10.dp))
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = Radius.xxl,
+                    colors = CardDefaults.defaultColors(MaterialTheme.colorScheme.surface),
                 ) {
-                    Text(
-                        "内置规则 · ${rules.count { it.builtin }} 条",
-                        style = MaterialTheme.typography.bodyLarge,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Icon(
-                        MiuixIcons.ChevronForward,
-                        contentDescription = if (builtinsOpen) "收起内置规则" else "展开内置规则",
-                        tint = TextSecondary,
-                        modifier = Modifier
-                            .padding(start = 8.dp)
-                            .size(20.dp)
-                            .rotate(if (builtinsOpen) 90f else 0f),
-                    )
-                }
-                AnimatedVisibility(visible = builtinsOpen) {
-                    Column {
-                        rules.filter { it.builtin }.forEachIndexed { index, rule ->
+                    when (ruleTab) {
+                        RULE_TAB_CUSTOM -> Column {
+                            // 自建规则行（行内长按拖拽）；「自动 · ××」是记忆规则（AI 结果卡勾选生成）
+                            order.forEachIndexed { index, rule ->
+                                val dragging = draggingId == rule.id
+                                val startDrag = rememberUpdatedState<() -> Unit> {
+                                    draggingId = rule.id
+                                    dragOffset = 0f
+                                }
+                                val dragBy = rememberUpdatedState<(Float) -> Unit> { dy -> handleDrag(rule.id, dy) }
+                                val endDrag = rememberUpdatedState<() -> Unit> { finishDrag() }
+                                SortableRuleRow(
+                                    rule = rule,
+                                    onClick = { onOpenRule(rule.id) },
+                                    modifier = Modifier
+                                        .onGloballyPositioned { rowHeights[rule.id] = it.size.height }
+                                        .zIndex(if (dragging) 1f else 0f)
+                                        .graphicsLayer {
+                                            translationY = if (dragging) dragOffset else 0f
+                                            shadowElevation = if (dragging) 12.dp.toPx() else 0f
+                                        }
+                                        .pointerInput(rule.id) {
+                                            detectDragGesturesAfterLongPress(
+                                                onDragStart = {
+                                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    startDrag.value()
+                                                },
+                                                onDrag = { change, amount ->
+                                                    change.consume()
+                                                    dragBy.value(amount.y)
+                                                },
+                                                onDragEnd = { endDrag.value() },
+                                                onDragCancel = { endDrag.value() },
+                                            )
+                                        },
+                                )
+                                IjiSettingsDivider()
+                            }
+                            if (order.isEmpty()) {
+                                Text(
+                                    "还没有自建规则；在识别结果卡勾选「记住这个分类」也会生成一条",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary,
+                                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
+                                )
+                                IjiSettingsDivider()
+                            }
+                            RuleRow(title = "新增规则", summary = "", icon = Icons.Default.Add, onClick = onCreateRule)
+                        }
+                        RULE_TAB_BUILTIN -> RuleRow(
+                            title = "查看全部出厂规则",
+                            summary = "",
+                            onClick = onOpenBuiltinRules,
+                            value = "${rules.count { it.builtin }} 条",
+                        )
+                        else -> Column {
+                            RuleRow(
+                                title = "导出规则",
+                                summary = "全部规则存成 JSON 文件，可在其他设备导入",
+                                onClick = { exportLauncher.launch("iji-本地识别规则.json") },
+                            )
                             IjiSettingsDivider()
                             RuleRow(
-                                title = if (rule.enabled) rule.name else "${rule.name}（已停用）",
-                                summary = rule.summary(),
-                                onClick = { onOpenRule(rule.id) },
+                                title = "导入规则",
+                                summary = "从 JSON 文件整表替换现有规则，建议先导出备份",
+                                onClick = { importLauncher.launch(arrayOf("application/json", "text/plain")) },
                             )
                         }
                     }
-                }
-                IjiSettingsDivider()
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(24.dp),
-                ) {
-                    IjiTextAction(
-                        text = "导出",
-                        compact = true,
-                        onClick = { exportLauncher.launch("iji-本地识别规则.json") },
-                    )
-                    IjiTextAction(
-                        text = "导入",
-                        compact = true,
-                        onClick = { importLauncher.launch(arrayOf("application/json", "text/plain")) },
-                    )
-                    IjiTextAction(
-                        text = "恢复内置",
-                        compact = true,
-                        onClick = { showRestore = true },
-                    )
                 }
             }
 
@@ -379,20 +393,6 @@ fun PromptRuleCenterScreen(
         }
     }
 
-    // 恢复内置（只补缺失项，所以不需要"会覆盖"的措辞）
-    IjiDialog(
-        show = showRestore,
-        onDismissRequest = { showRestore = false },
-        title = "恢复内置规则",
-        summary = "只补回被删掉的内置项，你自建的规则不动。",
-        confirmText = "恢复",
-        onConfirm = {
-            showRestore = false
-            LocalRuleStore.restoreBuiltins(context)
-            reload()
-        },
-    )
-
     // 导入是整表替换，必须确认：否则一次误点就把用户自建规则清空
     IjiDialog(
         show = pendingImport != null,
@@ -421,18 +421,31 @@ private fun SortableRuleRow(rule: LocalRule, onClick: () -> Unit, modifier: Modi
             .fillMaxWidth()
             .clickable { onClick() }
             .background(MaterialTheme.colorScheme.surface)
-            .padding(start = 20.dp),
+            // 与 IjiSettingsRow 双行规格一致（组内无线，行距全靠行内边距）
+            .padding(horizontal = 20.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(
-                if (rule.enabled) rule.name else "${rule.name}（已停用）",
-                style = MaterialTheme.typography.bodyLarge,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                // 行标题对齐全局设置行口径（17sp Medium）
+                Text(
+                    rule.name,
+                    style = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp, fontWeight = FontWeight.Medium),
+                )
+                if (!rule.enabled) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "已停用",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                    )
+                }
+            }
             Spacer(Modifier.height(2.dp))
             Text(
                 rule.summary(),
-                style = MaterialTheme.typography.bodySmall,
+                // 行摘要与设置行摘要同口径：14sp 次要色
+                style = MaterialTheme.typography.bodyMedium,
                 color = TextSecondary,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
@@ -477,26 +490,60 @@ private fun RuleRow(
     title: String,
     summary: String,
     onClick: () -> Unit,
+    /** 行首图标（如「新增」的 +），动作行与数据行的视觉区分 */
+    icon: ImageVector? = null,
+    /** 紧跟标题的小灰字（如「已停用」），不额外占行 */
+    suffix: String? = null,
+    /** 行尾数值（如「13 条」），设置行惯例的右侧灰字 */
+    value: String? = null,
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clickable { onClick() }
-            .padding(horizontal = 20.dp, vertical = 14.dp),
+            // 与 IjiSettingsRow 一致：单行 16dp，带摘要 12dp
+            .padding(horizontal = 20.dp, vertical = if (summary.isBlank()) 16.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (icon != null) {
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = TextSecondary,
+                modifier = Modifier
+                    .padding(end = 10.dp)
+                    .size(20.dp),
+            )
+        }
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                // 行标题对齐全局设置行口径（17sp Medium）
+                Text(title, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp, fontWeight = FontWeight.Medium))
+                if (suffix != null) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(suffix, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                }
+            }
             if (summary.isNotBlank()) {
                 Spacer(Modifier.height(2.dp))
                 Text(
                     summary,
-                    style = MaterialTheme.typography.bodySmall,
+                    // 行摘要与设置行摘要同口径：14sp 次要色
+                    style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
+        }
+        if (value != null) {
+            Text(
+                value,
+                // 行尾数值与 IjiSettingValue 同口径：14sp 次要色
+                style = MaterialTheme.typography.bodyMedium,
+                color = TextSecondary,
+            )
+            Spacer(Modifier.width(6.dp))
         }
         Icon(
             MiuixIcons.ChevronForward,

@@ -10,33 +10,57 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.iji.app.R
+import com.iji.app.accessibility.AccessibilityShortcutHelper
 import com.iji.app.accessibility.CapturePreferences
+import com.iji.app.accessibility.PaymentAccessibilityStatus
 import com.iji.app.shizuku.ScreenCaptureTileService
+import com.iji.app.shizuku.ShizukuBridge
+import com.iji.app.shizuku.ShizukuState
 import com.iji.app.ui.components.IjiSettingSwitch
 import com.iji.app.ui.components.IjiSettingValue
 import com.iji.app.ui.components.IjiSettingsRow
 import com.iji.app.ui.components.LocalSnackbarController
 import com.iji.app.ui.theme.Radius
+import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.SmallTitle
 
-/** 识屏的两个触发入口：音量键是开关行（服务内检测双音量键组合），磁贴是点击行 */
+/** 识屏的两个触发入口：音量键绑定系统快捷键，磁贴是点击行 */
 @Composable
 internal fun ScreenshotTriggerChips() {
     val context = LocalContext.current
     val snackbar = LocalSnackbarController.current
+    val scope = rememberCoroutineScope()
 
+    var refreshKey by remember { mutableIntStateOf(0) }
     var volumeKey by remember { mutableStateOf(CapturePreferences.volumeKeyEnabled(context)) }
+    var updatingShortcut by remember { mutableStateOf(false) }
+    val shizukuReady = remember(refreshKey) { ShizukuBridge.state(context) == ShizukuState.READY }
+    val shortcutBound = remember(refreshKey) { PaymentAccessibilityStatus.isVolumeShortcutBound(context) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) refreshKey++
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     fun addTile() {
         // requestAddTileService 为 13+ API，低版本如实引导手动编辑
@@ -57,10 +81,44 @@ internal fun ScreenshotTriggerChips() {
         }
     }
 
-    // 音量键触发在服务内检测组合，开关只控制偏好本身；无障碍未连接时按住音量键不会有反应
+    /** 开关同时维护系统快捷键绑定；关闭时恢复绑定前的 TalkBack 等目标 */
     fun setVolumeKey(on: Boolean) {
+        if (updatingShortcut) return
         volumeKey = on
         CapturePreferences.setVolumeKeyEnabled(context, on)
+        if (!on) {
+            if (shizukuReady && shortcutBound) {
+                scope.launch {
+                    updatingShortcut = true
+                    val ok = AccessibilityShortcutHelper.unbindShortcut(context)
+                    refreshKey++
+                    updatingShortcut = false
+                    if (!ok) snackbar.show("已关闭；请在系统「无障碍」里恢复原快捷键")
+                }
+            } else if (shortcutBound) {
+                PaymentAccessibilityStatus.openShortcutSettings(context)
+                snackbar.show("已关闭；请在系统「无障碍」里恢复原快捷键")
+            }
+            return
+        }
+        if (shizukuReady) {
+            scope.launch {
+                updatingShortcut = true
+                val ok = AccessibilityShortcutHelper.bindShortcut(context)
+                refreshKey++
+                updatingShortcut = false
+                if (!ok) {
+                    snackbar.show("未能自动绑定，请在系统「无障碍」里选择「音量键识屏」")
+                    PaymentAccessibilityStatus.openShortcutSettings(context)
+                }
+            }
+        } else if (!shortcutBound) {
+            if (PaymentAccessibilityStatus.openShortcutSettings(context)) {
+                snackbar.show("请把系统音量键快捷键设为「音量键识屏」")
+            } else {
+                snackbar.show("无法打开系统无障碍设置")
+            }
+        }
     }
 
     Column {
@@ -69,7 +127,12 @@ internal fun ScreenshotTriggerChips() {
             TriggerCard {
                 IjiSettingsRow(
                     title = "音量键快捷触发",
-                    subtitle = "开启后同时按住音量加减约 2 秒触发识屏，需无障碍服务保持连接",
+                    subtitle = when {
+                        updatingShortcut -> "正在更新系统快捷键…"
+                        volumeKey && shortcutBound -> "同时按住音量加减约 3 秒触发识屏"
+                        volumeKey -> "待绑定系统音量键快捷键"
+                        else -> "同时按住音量加减约 3 秒触发识屏"
+                    },
                 ) {
                     IjiSettingSwitch(checked = volumeKey, onCheckedChange = { setVolumeKey(it) })
                 }

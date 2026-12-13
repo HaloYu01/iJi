@@ -21,7 +21,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material3.MaterialTheme
@@ -71,6 +70,7 @@ import com.iji.app.ui.components.StateSize
 import com.iji.app.ui.components.StateView
 import com.iji.app.ui.components.formatMoney
 import com.iji.app.ui.components.ijiTopBarContentPadding
+import com.iji.app.ui.components.ijiPageBottomPadding
 import com.iji.app.ui.theme.ExpenseAmount
 import com.iji.app.ui.theme.IncomeGreen
 import com.iji.app.ui.theme.LocalDimens
@@ -85,12 +85,11 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
-import java.util.Locale
 
 /**
  * 智能识别（原「自动记账」页的手动记账区，2026-11-10 迁出）。
  *
- * 这是**手动**识别：一句话 / 拍照 / 相册 / 语音 → 解析 → 可编辑确认卡（快存 / 详细编辑）。
+ * 这是**手动**识别：一句话 / 拍照 / 相册 → 解析 → 可编辑确认卡（快存 / 详细编辑）。
  * 与「自动记账」页分开后，后者只负责后台触发器、授权与落账偏好，不再被输入区推到屏幕外。
  *
  * 快存与识屏/通知链路共用 `AutoBookkeepingPrefs`：落账账本与备注模板在同一处配置、同一处生效。
@@ -148,7 +147,7 @@ fun SmartCaptureScreen(
         }.also { parseJob = it }
     }
 
-    /** 文本解析的唯一入口：输入框按钮与语音回调都走这里 */
+    /** 文本解析的唯一入口：输入框「解析」按钮走这里 */
     fun parseText(text: String) {
         if (text.isBlank()) return
         parseJob?.cancel()
@@ -248,42 +247,6 @@ fun SmartCaptureScreen(
         if (bitmap != null) runOcr(bitmap) else errorMsg = "拍照失败，请重试或改用相册"
     }
 
-    val speechLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartActivityForResult(),
-    ) { res ->
-        if (res.resultCode == android.app.Activity.RESULT_OK) {
-            val spoken = res.data
-                ?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)
-                ?.firstOrNull()
-            if (!spoken.isNullOrBlank()) {
-                inputText = spoken
-                parseText(spoken)
-            }
-        }
-    }
-
-    fun startVoice() {
-        val intent = android.content.Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(
-                android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM,
-            )
-            putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
-            putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "说出这笔账，如：今天午饭花了35块")
-        }
-        if (intent.resolveActivity(context.packageManager) == null) {
-            errorMsg = "设备不支持语音识别"
-            return
-        }
-        speechLauncher.launch(intent)
-    }
-
-    val audioPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        if (granted) startVoice() else errorMsg = "需要录音权限"
-    }
-
     // 系统分享进来的小票：自动走 OCR，但结果仍停在确认卡，不会静默入账
     val sharedPath by SharedReceiptHolder.path.collectAsStateWithLifecycle()
     LaunchedEffect(sharedPath) {
@@ -315,7 +278,7 @@ fun SmartCaptureScreen(
                 .verticalScroll(rememberScrollState())
                 .imePadding()
                 .padding(horizontal = LocalDimens.current.screenPadding)
-                .padding(top = ijiTopBarContentPadding(), bottom = 24.dp),
+                .padding(top = ijiTopBarContentPadding(), bottom = ijiPageBottomPadding(24.dp)),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             if (selectedImage != null) {
@@ -380,13 +343,6 @@ fun SmartCaptureScreen(
                 }
                 ActionButton("相册", Icons.Default.PhotoLibrary, compactWidth, !isParsing) {
                     imagePicker.launch("image/*")
-                }
-                ActionButton("语音", Icons.Default.Mic, compactWidth, !isParsing) {
-                    val granted = androidx.core.content.ContextCompat.checkSelfPermission(
-                        context,
-                        android.Manifest.permission.RECORD_AUDIO,
-                    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-                    if (granted) startVoice() else audioPermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
                 }
                 if (isParsing) {
                     ActionButton("停止", icon = null, compact = compactWidth, enabled = true) {
@@ -472,7 +428,7 @@ fun SmartCaptureScreen(
                                     listOf(time, record.bill.source, record.bill.categoryHint)
                                         .filter { it.isNotBlank() }
                                         .joinToString(" · "),
-                                    fontSize = 12.sp,
+                                    fontSize = 13.sp,
                                     color = TextSecondary,
                                 )
                             }
@@ -494,7 +450,7 @@ fun SmartCaptureScreen(
                 ) {
                     Text(
                         "点击可重新载入，仅保留最近 ${AiParseHistoryStore.MAX} 条",
-                        fontSize = 12.sp,
+                        fontSize = 13.sp,
                         color = TextSecondary,
                         modifier = Modifier.weight(1f),
                     )

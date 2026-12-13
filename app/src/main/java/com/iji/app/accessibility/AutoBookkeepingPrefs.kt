@@ -40,19 +40,6 @@ object AutoBookkeepingPrefs {
         SettingsRepository.setBoolean(context, KEY_A11Y_ALERT, enabled)
     }
 
-    /**
-     * HyperOS 省电策略「无限制」的人工确认：PowerKeeper 的档位没有公开读取接口，
-     * 只能用户跳转设置后手工确认（对齐 momi 的做法），不是系统权限的真实检测结果。
-     */
-    const val KEY_MIUI_POWER_CONFIRMED = "auto_bookkeeping_miui_power_confirmed"
-
-    fun miuiPowerConfirmed(context: Context): Boolean =
-        SettingsRepository.getBoolean(context, KEY_MIUI_POWER_CONFIRMED, false)
-
-    fun setMiuiPowerConfirmed(context: Context, confirmed: Boolean) {
-        SettingsRepository.setBoolean(context, KEY_MIUI_POWER_CONFIRMED, confirmed)
-    }
-
     const val DEFAULT_NOTE_TEMPLATE = "{商户}"
     const val DEFAULT_DEDUP_SECONDS = 60
 

@@ -87,7 +87,7 @@ fun AvatarEditScreen(uri: String, onBack: () -> Unit, onSaved: ((String) -> Unit
     MineSubPage(
         title = "调整头像",
         onBack = onBack,
-        endAction = {
+        endAction = { _, _ ->
             val onConfirm: () -> Unit = {
                 val src = bitmap
                 if (src != null) {
@@ -114,7 +114,6 @@ fun AvatarEditScreen(uri: String, onBack: () -> Unit, onSaved: ((String) -> Unit
                 text = if (saving) "保存中…" else "确定",
                 onClick = onConfirm,
                 enabled = canConfirm,
-                style = MaterialTheme.typography.bodyLarge,
             )
         },
     ) {

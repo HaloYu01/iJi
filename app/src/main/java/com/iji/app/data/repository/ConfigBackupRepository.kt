@@ -143,6 +143,10 @@ object ConfigBackupRepository {
                     put("amountCents", r.amountCents)
                     put("note", r.note)
                     put("account", r.account)
+                    put("toAccount", r.toAccount)
+                    put("tags", r.tags)
+                    put("excludeFromStats", r.excludeFromStats)
+                    put("excludeFromBudget", r.excludeFromBudget)
                     put("freq", r.freq)
                     put("nextRunDate", r.nextRunDate)
                     put("ledgerId", r.ledgerId)
@@ -358,6 +362,10 @@ object ConfigBackupRepository {
                         amountCents = o.optLong("amountCents"),
                         note = o.optString("note"),
                         account = o.optString("account"),
+                        toAccount = o.optString("toAccount"),
+                        tags = o.optString("tags"),
+                        excludeFromStats = o.optBoolean("excludeFromStats"),
+                        excludeFromBudget = o.optBoolean("excludeFromBudget"),
                         freq = o.optString("freq", "MONTHLY"),
                         nextRunDate = o.optLong("nextRunDate"),
                         ledgerId = o.optString("ledgerId", "默认账本"),

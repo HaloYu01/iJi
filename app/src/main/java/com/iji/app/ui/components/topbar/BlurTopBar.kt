@@ -30,8 +30,9 @@ private val blurShaderSeq = AtomicInteger(0)
 /**
  * 顶部栏渐进模糊：模糊半径随 Y 从顶部最大连续收到 0。
  *
- * 管线（API 33+）：AGSL 32 点黄金角抖动多重采样 → 小半径盒式平均去噪。
- * 不用 Compose 的 BlurEffect——在每帧重录的 GraphicsLayer 上滚动会闪。
+ * 管线（API 33+）：AGSL 32 点黄金角抖动多重采样 → 12 tap 环形去噪。
+ * 采样坐标一律镜像折回内容区（不外扩录制缓冲）：带贴屏幕顶时缓冲外录到的是空，
+ * clamp 会让顶边采样大面积失效、糊层顶部固定缺一块。
  *
  * 半径曲线用 `1 - smoothstep(0, 1, t)`：从带顶就开始衰减，
  * 到带底收为 0；底端再叠一层 [edgeFadeStart] 起的透明淡出，因此没有硬边。
@@ -84,27 +85,23 @@ fun BlurTopBar(
         remember(shaderKey, denoiseKey, tintColor, tintIntensity, edgeFadeStart) {
             {
                 val maxRadiusPx = 12f.dp.toPx()
-                // 录制缓冲向外扩一圈，边缘采样可摸到框外真实内容
-                padding = maxRadiusPx
-                val pad = padding * downsampleScale
+                // 镜像折回方案：不外扩录制缓冲。外扩圈在带贴屏幕顶时录到的是屏幕外（空），
+                // clamp 会让顶边采样大面积失效，糊层顶部固定缺一块
+                padding = 0f
                 val contentW = size.width * downsampleScale
                 val contentH = size.height * downsampleScale
-                val bufferW = contentW + 2f * pad
-                val bufferH = contentH + 2f * pad
 
                 runtimeShaderEffect(shaderKey, PROGRESSIVE_BLUR_SHADER, "content") {
-                    setFloatUniform("contentOrigin", pad, pad)
+                    setFloatUniform("contentOrigin", 0f, 0f)
                     setFloatUniform("contentSize", contentW, contentH)
-                    setFloatUniform("bufferSize", bufferW, bufferH)
                     setFloatUniform("maxRadius", maxRadiusPx * downsampleScale)
                     setFloatUniform("edgeFadeStart", edgeFadeStart)
                     setColorUniform("tint", tintColor)
                     setFloatUniform("tintIntensity", tintIntensity)
                 }
                 runtimeShaderEffect(denoiseKey, PROGRESSIVE_DENOISE_SHADER, "content") {
-                    setFloatUniform("contentOrigin", pad, pad)
+                    setFloatUniform("contentOrigin", 0f, 0f)
                     setFloatUniform("contentSize", contentW, contentH)
-                    setFloatUniform("bufferSize", bufferW, bufferH)
                     setFloatUniform("maxRadius", maxRadiusPx * downsampleScale)
                 }
             }
@@ -165,11 +162,13 @@ private const val PROGRESSIVE_BLUR_SHADER = """
 uniform shader content;
 uniform float2 contentOrigin;
 uniform float2 contentSize;
-uniform float2 bufferSize;
 uniform float maxRadius;
 uniform float edgeFadeStart;
 layout(color) uniform half4 tint;
 uniform float tintIntensity;
+
+// 镜像增益：出界采样折回后再按越界量的 (GAIN-1) 倍往内容深处推，避开与正像那一半重叠
+const float MIRROR_GAIN = 2.5;
 
 $SOFTER_STEP
 
@@ -188,6 +187,9 @@ half4 radialBlur(float2 coord, float radius) {
     float2 g = float2(cos(2.39996323), sin(2.39996323));
     half4 sum = half4(0.0);
     float wsum = 0.0;
+    // 采样坐标一律镜像折回内容区：clamp-to-edge 会把越界采样压到边缘行、造成顶边硬切，
+    // 带贴屏幕顶时缓冲外录不到内容，顶边会固定缺一块
+    float2 span = max(contentSize - 1.0, float2(1.0));
     for (int i = 0; i < 32; i++) {
         float fi = float(i);
         float ff = (fi + 0.5) / 32.0;
@@ -195,8 +197,11 @@ half4 radialBlur(float2 coord, float radius) {
         r *= 0.90 + 0.20 * fract(h * 93.9898 + fi * 0.7548776662);
         float2 o = dir * r;
         float w = exp(-ff / 0.85);
-        float2 sc = clamp(coord + o, float2(0.0), max(bufferSize - 1.0, float2(0.0)));
-        half4 c = content.eval(sc);
+        float2 relRaw = coord + o - contentOrigin;
+        float2 rel = abs(relRaw);
+        rel += max(-relRaw, float2(0.0)) * (MIRROR_GAIN - 1.0);
+        rel = clamp(rel, float2(0.0), span);
+        half4 c = content.eval(contentOrigin + rel);
         if (c.a > 0.02) {
             sum += c * w;
             wsum += w;
@@ -210,7 +215,7 @@ half4 radialBlur(float2 coord, float radius) {
 }
 
 half4 main(float2 coord) {
-    // padding 边距不上屏：直接直通
+    // padding 区不上屏：直接直通
     float2 local = coord - contentOrigin;
     if (local.x < 0.0 || local.y < 0.0 ||
         local.x >= contentSize.x || local.y >= contentSize.y) {
@@ -235,8 +240,9 @@ private const val PROGRESSIVE_DENOISE_SHADER = """
 uniform shader content;
 uniform float2 contentOrigin;
 uniform float2 contentSize;
-uniform float2 bufferSize;
 uniform float maxRadius;
+
+const float MIRROR_GAIN = 2.5;
 
 half4 main(float2 coord) {
     float2 local = coord - contentOrigin;
@@ -245,18 +251,24 @@ half4 main(float2 coord) {
         return content.eval(coord);
     }
     float t = clamp(local.y / max(contentSize.y, 1.0), 0.0, 1.0);
-    // 与主着色器同一条曲线，去噪半径才与模糊强度成正比
-    float r = maxRadius * (1.0 - smoothstep(0.0, 1.0, t)) * 0.18;
+    // 与主着色器同一条曲线，去噪半径才与模糊强度成正比。
+    // 环半径必须够到主 pass 的样本间距（≈radius/3），否则只是把噪声磨细、看起来一样噪
+    float r = maxRadius * (1.0 - smoothstep(0.0, 1.0, t)) * 0.3;
     if (r < 0.4) {
         return content.eval(coord);
     }
-    half4 sum = content.eval(coord);
-    float wsum = 1.0;
+    // 中心权重 2：全等权会把整体再糊掉一圈；黄金角递推，点数不能是 8 的倍数（会转回原点重复）
+    half4 sum = content.eval(coord) * half4(2.0);
+    float wsum = 2.0;
     float2 dir = float2(1.0, 0.0);
-    float2 g = float2(cos(0.7853981634), sin(0.7853981634));
-    for (int i = 0; i < 8; i++) {
-        float2 sc = clamp(coord + dir * r, float2(0.0), max(bufferSize - 1.0, float2(0.0)));
-        half4 c = content.eval(sc);
+    float2 g = float2(cos(2.39996323), sin(2.39996323));
+    float2 span = max(contentSize - 1.0, float2(1.0));
+    for (int i = 0; i < 12; i++) {
+        float2 relRaw = coord + dir * r - contentOrigin;
+        float2 rel = abs(relRaw);
+        rel += max(-relRaw, float2(0.0)) * (MIRROR_GAIN - 1.0);
+        rel = clamp(rel, float2(0.0), span);
+        half4 c = content.eval(contentOrigin + rel);
         if (c.a > 0.02) {
             sum += c;
             wsum += 1.0;

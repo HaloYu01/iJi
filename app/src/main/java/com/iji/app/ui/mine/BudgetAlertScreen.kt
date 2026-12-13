@@ -38,6 +38,7 @@ import com.iji.app.ui.components.IjiDialog
 import com.iji.app.ui.components.LocalSnackbarController
 import com.iji.app.ui.components.formatMoney
 import com.iji.app.ui.components.ijiTopBarContentPadding
+import com.iji.app.ui.components.ijiPageBottomPadding
 import com.iji.app.ui.theme.AppleOrange
 import com.iji.app.ui.theme.AppleRed
 import com.iji.app.ui.theme.LocalDimens
@@ -83,7 +84,7 @@ fun BudgetAlertScreen(
                 start = LocalDimens.current.screenPadding,
                 end = LocalDimens.current.screenPadding,
                 top = ijiTopBarContentPadding(),
-                bottom = 32.dp,
+                bottom = ijiPageBottomPadding(32.dp),
             ),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -96,7 +97,7 @@ fun BudgetAlertScreen(
                         Text(
                             "共 ${alerts.size} 条",
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Medium,
                         )
                         Text(
                             "同一预算每期每级别只记一次",

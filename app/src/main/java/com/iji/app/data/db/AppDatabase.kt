@@ -18,7 +18,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         BudgetAlertEntity::class,
         ImportHistoryEntity::class,
     ],
-    version = 26,
+    version = 30,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -431,6 +431,55 @@ val MIGRATION_25_26 = object : Migration(25, 26) {
 }
 
 /**
+ * 27 → 28：recurring_rules 新增不计入收支 / 预算两列，生成交易时透传；
+ * 存量规则默认计入，行为与升级前一致。
+ */
+val MIGRATION_27_28 = object : Migration(27, 28) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE recurring_rules ADD COLUMN excludeFromStats INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE recurring_rules ADD COLUMN excludeFromBudget INTEGER NOT NULL DEFAULT 0")
+    }
+}
+
+/**
+ * 28 → 29：transactions 新增转账手续费列 feeCents（分，正数）。
+ * 存量账单统一 0：无手续费，行为与升级前一致。
+ */
+val MIGRATION_28_29 = object : Migration(28, 29) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE transactions ADD COLUMN feeCents INTEGER NOT NULL DEFAULT 0")
+    }
+}
+
+/**
+ * 29 → 30：统一报销口径，回填「幽灵报销」。
+ *
+ * 布尔标记（旧首页「报销列」筛选）与核销状态（应收 / 垫付页）并存期间，详情页的报销开关
+ * 只写布尔不动状态，产生了「标记报销但状态 NONE」的行：首页筛得到、核销页看不见。
+ * 口径统一到 reimburseState 后，这类行按待处理回填；反向（状态有值、布尔为 0）是
+ * 借入 / 借出行，布尔本就不该亮，保持原样。规则与 `legacyReimburseBackfill` 同源。
+ */
+val MIGRATION_29_30 = object : Migration(29, 30) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "UPDATE transactions SET reimburseState = 'PENDING' " +
+                "WHERE reimburse = 1 AND reimburseState = 'NONE'",
+        )
+    }
+}
+
+/**
+ * 26 → 27：recurring_rules 新增转账转入账户与标签两列。
+ * 存量规则统一空串：非转账、无标签，行为与升级前一致。
+ */
+val MIGRATION_26_27 = object : Migration(26, 27) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE recurring_rules ADD COLUMN toAccount TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE recurring_rules ADD COLUMN tags TEXT NOT NULL DEFAULT ''")
+    }
+}
+
+/**
  * 21 → 22：收入侧「其他」的 categoryId 由 `other` 改为 `other-income`。
  *
  * 旧版支出与收入共用 `other`，索引按 id 去重时收入那条被丢弃，
@@ -458,7 +507,7 @@ object DbProvider {
                         AppDatabase::class.java,
                         "iji.db",
                     )
-                        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26)
+                        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17, MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_22, MIGRATION_22_23, MIGRATION_23_24, MIGRATION_24_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30)
                         // 降级（如旧版 APK 覆盖新版）时破坏性重建，避免抛 IllegalStateException 直接崩溃；
                         // 正常升级仍依赖上面的显式迁移，不会触发。
                         // dropAllTables = true：连非 Room 管理的表也一并删干净（官方推荐值），

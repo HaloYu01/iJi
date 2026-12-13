@@ -4,6 +4,7 @@ import android.util.Log
 import com.iji.app.data.db.ImportHistoryDao
 import com.iji.app.data.db.ImportHistoryEntity
 import com.iji.app.data.model.ImportBatch
+import com.iji.app.diag.AppDiag
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -52,7 +53,14 @@ class ImportHistoryRepository(
             )
             // 顺带裁剪：保留一年，避免表随年月无限增长
             d.deleteOlderThan(atMillis - KEEP_MILLIS)
-        }.onFailure { Log.w(TAG, "导入历史写入失败（不影响本次导入结果）", it) }
+        }
+            .onSuccess {
+                AppDiag.log(
+                    "账单导入完成 $source：成功 $okCount 条" +
+                        (if (failedCount > 0) "，失败 $failedCount 条" else ""),
+                )
+            }
+            .onFailure { Log.w(TAG, "导入历史写入失败（不影响本次导入结果）", it) }
     }
 
     /** 撤销后清空账单 id 并标记；重新导入后写回新 id 并取消标记 */

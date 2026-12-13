@@ -1,5 +1,6 @@
 package com.iji.app.ui.ai
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -7,11 +8,14 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -25,13 +29,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.iji.app.ai.LocalRule
 import com.iji.app.ai.LocalRuleEngine
 import com.iji.app.ai.LocalRuleStore
+import com.iji.app.data.model.Category
+import com.iji.app.data.model.TransactionType
 import com.iji.app.data.repository.CategoryCatalog
+import com.iji.app.ui.components.CategoryIconImage
 import com.iji.app.ui.components.IjiCategoryChips
+import com.iji.app.ui.components.IjiCategoryPickerDialog
 import com.iji.app.ui.components.IjiDialog
 import com.iji.app.ui.components.IjiFormCard
 import com.iji.app.ui.components.IjiFormDivider
@@ -40,14 +51,19 @@ import com.iji.app.ui.components.ijiIconFocusRing
 import com.iji.app.ui.components.IjiSwitchRow
 import com.iji.app.ui.components.LocalSnackbarController
 import com.iji.app.ui.components.ijiTopBarContentPadding
+import com.iji.app.ui.components.ijiPageBottomPadding
+import com.iji.app.ui.components.topbar.LiquidTopBarButton
+import com.iji.app.ui.mine.LocalSubPageTopBarBackdrop
 import com.iji.app.ui.mine.MineSubPage
 import com.iji.app.ui.theme.IjiIconSize
 import com.iji.app.ui.theme.LocalDimens
+import com.iji.app.ui.theme.MiuixPrimary
+import com.iji.app.ui.theme.Radius
 import com.iji.app.ui.theme.TextSecondary
 import com.iji.app.ui.theme.minTouchTarget
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.extended.ChevronBackward
 import top.yukonga.miuix.kmp.icon.extended.ChevronForward
 import top.yukonga.miuix.kmp.icon.extended.Close
 import top.yukonga.miuix.kmp.icon.extended.Ok
@@ -94,7 +110,7 @@ fun LocalRuleEditScreen(ruleId: String, onBack: () -> Unit) {
     var showCategoryPicker by remember { mutableStateOf(false) }
 
     val keywords = LocalRuleEngine.keywordsOf(keywordsText)
-    val categoryNames = categoryCandidates(type, category)
+    val categoryOptions = categoryCandidates(type, category)
 
     fun save() {
         if (name.isBlank()) {
@@ -143,18 +159,15 @@ fun LocalRuleEditScreen(ruleId: String, onBack: () -> Unit) {
     MineSubPage(
         title = if (isNew) "新增规则" else existing.name,
         onBack = onBack,
-        endAction = {
-            IconButton(
+        endAction = { backdropAlpha, shadowAlpha ->
+            LiquidTopBarButton(
                 onClick = { save() },
-                modifier = Modifier.minTouchTarget().ijiIconFocusRing(),
-            ) {
-                Icon(
-                    MiuixIcons.Ok,
-                    contentDescription = "保存",
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(IjiIconSize.Action),
-                )
-            }
+                icon = MiuixIcons.Ok,
+                contentDescription = "保存",
+                backdrop = LocalSubPageTopBarBackdrop.current,
+                backdropAlpha = backdropAlpha,
+                shadowAlpha = shadowAlpha,
+            )
         },
     ) {
         Column(
@@ -162,7 +175,7 @@ fun LocalRuleEditScreen(ruleId: String, onBack: () -> Unit) {
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = LocalDimens.current.screenPadding)
-                .padding(top = ijiTopBarContentPadding(), bottom = 32.dp),
+                .padding(top = ijiTopBarContentPadding(), bottom = ijiPageBottomPadding(32.dp)),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             IjiFormCard {
@@ -184,8 +197,9 @@ fun LocalRuleEditScreen(ruleId: String, onBack: () -> Unit) {
                             type = picked
                             // 换类型后原来的分类可能不属于这一类，自动落到新列表的第一项
                             val candidates = categoryCandidates(picked, category)
-                            if (category !in candidates) {
-                                category = candidates.firstOrNull { it == "其他" } ?: candidates.firstOrNull().orEmpty()
+                            if (candidates.none { it.name == category }) {
+                                category = candidates.firstOrNull { it.name == "其他" }?.name
+                                    ?: candidates.firstOrNull()?.name.orEmpty()
                             }
                         },
                         labelOf = { LocalRule.typeLabel(it) },
@@ -329,41 +343,17 @@ fun LocalRuleEditScreen(ruleId: String, onBack: () -> Unit) {
         }
     }
 
-    // 分类选择：几十个选项（含二级）铺成胶囊会占满整屏，改成可滚动的单选弹窗
-    IjiDialog(
+    // 分类选择：两级下钻弹窗（共用组件，与自动记账「分类规则」同款交互）
+    IjiCategoryPickerDialog(
         show = showCategoryPicker,
-        onDismissRequest = { showCategoryPicker = false },
-        title = "选择分类",
-        // 点一行即选中并关闭，所以只留一个「关闭」按钮
-        showDismiss = false,
-        confirmText = "关闭",
-        onConfirm = { showCategoryPicker = false },
-    ) {
-        LazyColumn(Modifier.height(360.dp)) {
-            items(categoryNames) { item ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            category = item
-                            showCategoryPicker = false
-                        }
-                        .padding(vertical = 12.dp, horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(item, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                    if (item == category) {
-                        Icon(
-                            Icons.Default.Check,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
-            }
-        }
-    }
+        options = categoryOptions,
+        current = category,
+        onDismiss = { showCategoryPicker = false },
+        onSelect = { picked ->
+            category = picked.name
+            showCategoryPicker = false
+        },
+    )
 
     IjiDialog(
         show = showDelete,
@@ -380,15 +370,34 @@ fun LocalRuleEditScreen(ruleId: String, onBack: () -> Unit) {
     )
 }
 
+/** 分类已删除时的占位行颜色（与未分类同灰） */
+private const val CATEGORY_PLACEHOLDER_COLOR = 0xFF9CA3AF
+
 /**
  * 分类候选：按收支类型给列表，并保证**当前值一定在列表里**（分类被改名 / 删除时，
  * 直接换成第一项会让用户没看清就把规则改到了别的分类上）。
  */
-private fun categoryCandidates(type: String, current: String): List<String> {
+/**
+ * 收支类型对应的候选分类（含现值兜底行）。
+ * 带回 id 与颜色，供两级弹窗渲染彩色圆底图标。
+ */
+private fun categoryCandidates(type: String, current: String): List<Category> {
     val all = when (type) {
         LocalRule.TYPE_INCOME -> CategoryCatalog.incomes
         LocalRule.TYPE_EXPENSE -> CategoryCatalog.expenses
         else -> CategoryCatalog.expenses + CategoryCatalog.incomes
-    }.map { it.name }.distinct()
-    return if (current.isNotBlank() && current !in all) listOf(current) + all else all
+    }.distinctBy { it.name }
+    // 现值不在目录里（分类已被删 / 旧数据）：头部补一行灰色占位，保证当前值可见可选
+    return if (current.isNotBlank() && all.none { it.name == current }) {
+        listOf(
+            Category(
+                id = "",
+                name = current,
+                color = CATEGORY_PLACEHOLDER_COLOR,
+                type = TransactionType.EXPENSE,
+            ),
+        ) + all
+    } else {
+        all
+    }
 }

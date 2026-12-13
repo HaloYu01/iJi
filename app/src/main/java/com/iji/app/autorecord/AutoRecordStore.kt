@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.SystemClock
 import android.util.Log
 import com.iji.app.accessibility.AutoBookkeepingPrefs
+import com.iji.app.accessibility.BillConfirmReceiver
 import com.iji.app.accessibility.CapturePreferences
 import com.google.android.accessibility.selecttospeak.SelectToSpeakService
 import com.iji.app.ai.BillDraft
@@ -15,11 +16,13 @@ import com.iji.app.data.repository.LedgerSelection
 import com.iji.app.data.repository.SettingsRepository
 import com.iji.app.data.model.TransactionType
 import com.iji.app.ui.Routes
+import com.iji.app.ui.components.categoryNotificationIcon
 import com.iji.app.ui.overlay.BillOverlay
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -113,6 +116,15 @@ object AutoRecordStore {
 
     /** 重复判定的结果：放行 / 标注后仍确认 / 直接丢弃 */
     enum class DupDecision { NONE, SUSPECT, DROP }
+
+    /**
+     * 通知模式下待确认的那笔全自动账单（仅内存，进程被杀即当作没识别过，与识屏草稿同口径）：
+     * 通知 / 大岛按钮「保存」从这里取。
+     */
+    data class PendingConfirm(val bill: BillDraft, val ledgerId: String, val draft: AutoBillDraft)
+
+    /** 投递跑主线程、按钮接收端跑 IO 线程，靠原子引用交接 */
+    private val pendingConfirm = AtomicReference<PendingConfirm?>(null)
 
     /**
      * 投递用的应用级作用域。
@@ -676,15 +688,16 @@ object AutoRecordStore {
         val bill = draft.toBillDraft(match.assetName.orEmpty(), categoryId)
         val overlayEnabled = CapturePreferences.overlayConfirmEnabled(context, auto = true)
         val canShow = BillOverlay.canShow(context)
+        val ledgerId = AutoBookkeepingPrefs.effectiveLedger(
+            setting = AutoBookkeepingPrefs.ledger(context, auto = true),
+            current = LedgerSelection.current.value,
+        )
         val shown = if (overlayEnabled) {
             runCatching {
                 BillOverlay.show(
                     context,
                     listOf(bill),
-                    AutoBookkeepingPrefs.effectiveLedger(
-                        setting = AutoBookkeepingPrefs.ledger(context, auto = true),
-                        current = LedgerSelection.current.value,
-                    ),
+                    ledgerId,
                     detailed = CapturePreferences.overlayStyle(context, auto = true) ==
                         CapturePreferences.OVERLAY_DETAILED,
                     // 卡片里真的写库成功 → 把「最近识别」里这条改成「已确认」。
@@ -717,21 +730,30 @@ object AutoRecordStore {
             if (absorbed) annotateByKey(context, draft.dedupKey, "· 通知同款")
             return true
         }
-        val kind = if (draft.type == TransactionType.INCOME) "收入" else "支出"
-        val prefix = if (suspect) "疑似重复 · " else ""
         // 用户开了悬浮窗权限还看不到卡片时，通知里必须说清原因，
         // 否则他只会以为「识别坏了」——MIUI/HyperOS 的「后台弹出界面」是独立开关
-        val overlayReason = when {
-            !overlayEnabled -> "悬浮窗确认已关闭"
-            else -> "悬浮窗未能显示，请检查悬浮窗权限与系统「后台弹出界面」"
+        val overlayReason = "悬浮窗未能显示，请检查悬浮窗权限与系统「后台弹出界面」"
+        pendingConfirm.set(PendingConfirm(bill, ledgerId, draft))
+        // 标题里的分类名与图标要查分类索引、读素材，别占主线程
+        val (headline, icon) = withContext(Dispatchers.IO) {
+            NotificationHelper.billHeadline(draft.type, money(bill.amountCents), bill.categoryId) to
+                categoryNotificationIcon(context, bill.categoryId)
         }
-        val body = "$prefix$kind ${money(draft.amountCents)} · ${draft.pageType}（$overlayReason），点开应用核对"
+        // 卡片次要文本只放备注。疑似重复排在备注前面：正文只有一行、超出部分末尾省略，
+        // 备注一长就会把它吃掉；悬浮窗是自己关的就不用解释
+        val body = buildList {
+            if (suspect) add("疑似重复")
+            bill.note.trim().takeIf { it.isNotEmpty() }?.let { add(it) }
+            if (overlayEnabled) add(overlayReason)
+        }.joinToString(" · ")
         val noticed = runCatching {
             NotificationHelper.sendScreenshotNotice(
                 context = context,
-                title = "自动记账 · ${draft.platform}",
+                title = headline,
                 body = body,
                 route = Routes.AUTO_BOOKKEEPING,
+                buttons = BillConfirmReceiver.autoButtons(context),
+                islandIcon = icon,
             )
         }.getOrDefault(false)
         markHit(context, draft)
@@ -746,6 +768,9 @@ object AutoRecordStore {
         if (absorbed) annotateByKey(context, draft.dedupKey, "· 通知同款")
         return noticed
     }
+
+    /** 取走待确认的全自动账单（一次性：保存或忽略之后不能再被重复入账） */
+    fun takePendingConfirm(): PendingConfirm? = pendingConfirm.getAndSet(null)
 
     private fun AutoBillDraft.toBillDraft(matchedAsset: String, categoryId: String): BillDraft {
         val date = if (timeMillis > 0) {

@@ -20,10 +20,12 @@ import com.iji.app.data.model.Currency
 import com.iji.app.data.model.CurrencyDisplay
 import com.iji.app.data.model.ImportBatch
 import com.iji.app.data.model.ImportPayload
+import com.iji.app.data.model.MonthStart
 import com.iji.app.data.model.RecordSource
 import com.iji.app.data.model.ReimburseState
 import com.iji.app.data.model.RecurrenceFreq
 import com.iji.app.data.model.RecurringRule
+import com.iji.app.data.model.advance
 import com.iji.app.data.model.Transaction
 import com.iji.app.data.model.netCents
 import com.iji.app.ai.BillDraft
@@ -41,6 +43,7 @@ import com.iji.app.data.repository.ImportHistoryRepository
 import com.iji.app.data.repository.LedgerRepository
 import com.iji.app.data.repository.LedgerSelection
 import com.iji.app.data.repository.RecurringRuleRepository
+import com.iji.app.recurring.RecurringRunner
 import com.iji.app.data.repository.TemplateRepository
 import com.iji.app.data.repository.TransactionRepository
 import com.iji.app.data.repository.balanceDeltas
@@ -443,6 +446,12 @@ class MainViewModel : ViewModel() {
         syncDisplayCurrency()
     }
 
+    /** 设置页身份卡统计（跨账本全局口径）：记账天数 / 交易笔数，Room Flow 自动响应增删改 */
+    val bookkeepingDays: StateFlow<Int> =
+        repository.bookkeepingDays.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+    val transactionCount: StateFlow<Int> =
+        repository.transactionCount.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), 0)
+
     /** 新建账本；[currencyCode] 是这本账的币种（只影响展示符号，不做换算） */
     fun addLedger(name: String, currencyCode: String = Currency.CNY.code) {
         val n = name.trim()
@@ -722,13 +731,24 @@ class MainViewModel : ViewModel() {
         retryTick.value++
     }
 
-    /** 当前选中月份（左右箭头切换） */
+    /** 当前选中「口径月」锚（锚=YearMonth，账期区间见 [MonthStart]；左右箭头切换） */
     private val _selectedMonth = MutableStateFlow(YearMonth.now())
     val selectedMonth: StateFlow<YearMonth> = _selectedMonth
 
+    /** 月开始日（默认自然月）；UI 层注入，变更时回正当月锚并重建月查询 */
+    private var monthStartDay = MonthStart.DEFAULT
+
+    fun setMonthStartDay(day: Int) {
+        if (day == monthStartDay) return
+        monthStartDay = day
+        // 旧锚在新口径下可能不再覆盖今天（如 6 号起算时 12月锚已不包含 12月1日），回正
+        _selectedMonth.value = MonthStart.anchorOf(LocalDate.now(), day)
+        retryTick.value++
+    }
+
     fun prevMonth() { _selectedMonth.value = _selectedMonth.value.minusMonths(1) }
     fun nextMonth() { _selectedMonth.value = _selectedMonth.value.plusMonths(1) }
-    fun backToThisMonth() { _selectedMonth.value = YearMonth.now() }
+    fun backToThisMonth() { _selectedMonth.value = MonthStart.anchorOf(LocalDate.now(), monthStartDay) }
 
     /** 直接跳到某个月：日历横滑翻页、点相邻月日期用（等同 prev/next 的连续调用，但没有中间态） */
     fun setMonth(month: YearMonth) {
@@ -759,7 +779,7 @@ class MainViewModel : ViewModel() {
         // retryTick 参与 combine：「重试」要能重建按月查询，否则错误会一直挂在那
         combine(currentLedger, selectedMonth, retryTick) { ledger, month, _ -> ledger to month }
             .flatMapLatest { (ledger, month) ->
-                repository.transactionsByLedgerInMonth(ledger, month)
+                repository.transactionsByLedgerInMonth(ledger, month, monthStartDay)
                     // 按月查询同样是读库，失败要落到同一条错误条上，别静默成「本月没账单」
                     .catch { e ->
                         _transactionsError.value = e.message ?: "账单读取失败"
@@ -771,7 +791,20 @@ class MainViewModel : ViewModel() {
     // 不在这里置任何「就绪」标志：查询返回 ≠ 聚合结果已发布。
     // 就绪由 monthUiState.loaded 承载，与列表数据同一次发射到达。
 
-    /** 当前月汇总（单次计算，首页/统计/日历共享，避免对交易表重复全量扫描） */
+    /** 按天分组聚合（首页月流 / 日历自然月流共用） */
+    private fun aggregateDaySummaries(inMonth: List<Transaction>): List<DaySummary> =
+        inMonth.groupBy { it.date }
+            .toSortedMap(compareByDescending { it })
+            .map { (date, txs) ->
+                DaySummary(
+                    date = date,
+                    transactions = txs.sortedByDescending { it.id },
+                    expenseCents = txs.filter { it.type == TransactionType.EXPENSE && !it.excludeFromStats }.sumOf { it.netCents },
+                    incomeCents = txs.filter { it.type == TransactionType.INCOME && !it.excludeFromStats }.sumOf { it.amountCents },
+                )
+            }
+
+    /** 当前月汇总（单次计算，首页/统计共享，避免对交易表重复全量扫描） */
     val monthUiState: StateFlow<MonthUiState> =
         monthTransactions.map { (month, inMonth) ->
             val expenseTxs = inMonth.filter { it.type == TransactionType.EXPENSE }
@@ -780,17 +813,7 @@ class MainViewModel : ViewModel() {
             val statsExpense = expenseTxs.filter { !it.excludeFromStats }.sumOf { it.netCents }
             // 预算进度：剔除「不计入预算」
             val budgetExpense = expenseTxs.filter { !it.excludeFromBudget }.sumOf { it.netCents }
-            val summaries = inMonth
-                .groupBy { it.date }
-                .toSortedMap(compareByDescending { it })
-                .map { (date, txs) ->
-                    DaySummary(
-                        date = date,
-                        transactions = txs.sortedByDescending { it.id },
-                        expenseCents = txs.filter { it.type == TransactionType.EXPENSE && !it.excludeFromStats }.sumOf { it.netCents },
-                        incomeCents = txs.filter { it.type == TransactionType.INCOME }.sumOf { it.amountCents },
-                    )
-                }
+            val summaries = aggregateDaySummaries(inMonth)
             val expenseByCategory = inMonth
                 .filter { it.type == TransactionType.EXPENSE && !it.excludeFromStats }
                 .groupBy { it.categoryId }
@@ -799,9 +822,15 @@ class MainViewModel : ViewModel() {
             MonthUiState(
                 summaries = summaries,
                 expenseCents = statsExpense,
-                incomeCents = incomeTxs.sumOf { it.amountCents },
+                incomeCents = incomeTxs.filter { !it.excludeFromStats }.sumOf { it.amountCents },
                 expenseByCategory = expenseByCategory,
-                stats = expenseTxs.filter { !it.excludeFromStats }.count() to (if (statsExpense > 0L) statsExpense / month.lengthOfMonth() else 0L),
+                // 日均分母 = 口径月天数（跨自然月时 ≠ lengthOfMonth）
+                stats = expenseTxs.filter { !it.excludeFromStats }.count() to (if (statsExpense > 0L) {
+                    val range = MonthStart.range(month, monthStartDay)
+                    statsExpense / (range.endInclusive.toEpochDay() - range.start.toEpochDay() + 1)
+                } else {
+                    0L
+                }),
                 budgetExpenseCents = budgetExpense,
                 loaded = true,
             )
@@ -836,13 +865,13 @@ class MainViewModel : ViewModel() {
     val monthExpenseByCategory: StateFlow<List<CategoryStat>> =
         monthUiState.map { it.expenseByCategory }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    /** 近 6 个月收支趋势（柱状图数据），从旧到新 */
+    /** 近 6 个月收支趋势（柱状图数据），从旧到新。按口径月聚合，与首页「本月」同口径 */
     val monthlyTrend: StateFlow<List<MonthStat>> = transactions
         .map { list ->
-            val now = YearMonth.now()
+            val now = MonthStart.anchorOf(LocalDate.now(), monthStartDay)
             (5L downTo 0L).map { offset ->
                 val month = now.minusMonths(offset)
-                val inMonth = list.filter { YearMonth.from(it.date) == month }
+                val inMonth = list.filter { MonthStart.anchorOf(it.date, monthStartDay) == month }
                 MonthStat(
                     month = month,
                     expenseCents = inMonth.filter { it.type == TransactionType.EXPENSE }.sumOf { it.netCents },
@@ -853,6 +882,31 @@ class MainViewModel : ViewModel() {
             // 6 个月 × 全表扫描，不要在 Main 上做
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /**
+     * 日历页数据：**刻意按自然月聚合**。日历网格是自然月语义，而口径月（如 6 号起算）
+     * 横跨两张网格页，跨锚日的账单会在两边都看不到；选中日汇总按日期精确匹配，
+     * 自然月数据在口径月下也不会错。
+     */
+    val calendarUiState: StateFlow<MonthUiState> =
+        combine(transactions, selectedMonth) { list, month ->
+            val inMonth = list.filter { YearMonth.from(it.date) == month }
+            MonthUiState(
+                summaries = aggregateDaySummaries(inMonth),
+                expenseCents = 0L,
+                incomeCents = 0L,
+                expenseByCategory = emptyList(),
+                stats = 0 to 0L,
+                budgetExpenseCents = 0L,
+                loaded = true,
+            )
+        }
+            .flowOn(Dispatchers.Default)
+            .stateIn(
+                viewModelScope,
+                SharingStarted.Eagerly,
+                MonthUiState(emptyList(), 0L, 0L, emptyList(), 0 to 0L, loaded = true),
+            )
 
     /** 本月统计：(支出笔数, 日均支出分)（派生自 monthUiState，基于 selectedMonth） */
     val monthStats: StateFlow<Pair<Int, Long>> =
@@ -883,6 +937,8 @@ class MainViewModel : ViewModel() {
         ledgerId: String? = null,
         /** 转账的转入账户（仅 TRANSFER 用；account 为转出账户） */
         transferToAccount: String = "",
+        /** 转账手续费（分，正数）；仅 TRANSFER 用，从转出账户额外扣除 */
+        feeCents: Long = 0L,
         /** 组合付款拆分明细；非空时余额按它逐账户联动，account 仅作首选账户展示 */
         splits: List<PaymentSplit> = emptyList(),
         /** 当天的第几分钟；-1 = 只记到天（导入 / 周期记账这类没有时分来源的入口用默认值） */
@@ -921,6 +977,7 @@ class MainViewModel : ViewModel() {
                     splits = splits,
                     minuteOfDay = minuteOfDay,
                     recordSource = recordSource,
+                    feeCents = feeCents,
                 )
             )
             onSaved?.invoke(id)
@@ -1034,6 +1091,8 @@ class MainViewModel : ViewModel() {
         transferToAccount: String = "",
         /** 组合付款拆分明细；空列表 = 单一账户 */
         splits: List<PaymentSplit> = emptyList(),
+        /** 转账手续费（分，正数）；仅 TRANSFER 用，从转出账户额外扣除 */
+        feeCents: Long = 0L,
         /** 当天的第几分钟；null = 沿用原账单的值（改日期不该顺手把时分抹成"未指定"） */
         minuteOfDay: Int? = null,
     ) {
@@ -1046,6 +1105,7 @@ class MainViewModel : ViewModel() {
                 old.account, old.type, old.amountCents,
                 reverse = true, transferToAccount = old.transferToAccount,
                 splits = old.splits, refundedCents = old.refundedCents,
+                feeCents = old.feeCents,
             )
             // 更新账单
             repository.update(
@@ -1072,6 +1132,7 @@ class MainViewModel : ViewModel() {
                     reconciled = reconciled,
                     splits = splits,
                     minuteOfDay = minuteOfDay ?: old.minuteOfDay,
+                    feeCents = feeCents,
                 )
             )
             // 应用新账单对账户的影响（退款标注不变，编辑改不了它）
@@ -1079,6 +1140,7 @@ class MainViewModel : ViewModel() {
                 account, type, amountCents,
                 transferToAccount = transferToAccount, splits = splits,
                 refundedCents = old.refundedCents,
+                feeCents = feeCents,
             )
             // 改金额/改分类都可能越过阈值，同样实时检查一次
             // 账本取**保存后的账本**（可能被改成别的账本）
@@ -1106,6 +1168,7 @@ class MainViewModel : ViewModel() {
                 tx.account, tx.type, tx.amountCents,
                 reverse = true, transferToAccount = tx.transferToAccount,
                 splits = tx.splits, refundedCents = tx.refundedCents,
+                feeCents = tx.feeCents,
             )
         }
     }
@@ -1121,17 +1184,20 @@ class MainViewModel : ViewModel() {
     }
 
     /**
-     * 只改**不影响余额**的字段：备注 / 标签 / 附件 / 报销标记 / 统计与预算口径。
+     * 只改**不影响余额**的字段：备注 / 标签 / 附件 / 报销状态 / 统计与预算口径。
      *
      * 直接整行覆盖而不走 [updateTransaction]：那条路径会先回滚再重放账户余额，
      * 对这几个字段纯属空转。改金额 / 账户 / 日期 / 账本仍必须走 [updateTransaction]。
+     *
+     * 报销布尔由 [reimburseState] 推导，不单独写入——两个开关各自为政是
+     * 「标记报销但核销页看不见」幽灵账单的根源。
      */
     fun setBillDetails(
         tx: Transaction,
         note: String = tx.note,
         tags: List<String> = tx.tags,
         attachments: List<String> = tx.attachments,
-        reimburse: Boolean = tx.reimburse,
+        reimburseState: ReimburseState = tx.reimburseState,
         excludeFromStats: Boolean = tx.excludeFromStats,
         excludeFromBudget: Boolean = tx.excludeFromBudget,
         relatedIds: List<Long> = tx.relatedIds,
@@ -1143,7 +1209,8 @@ class MainViewModel : ViewModel() {
                     relatedIds = relatedIds,
                     tags = tags,
                     attachments = attachments,
-                    reimburse = reimburse,
+                    reimburse = reimburseState != ReimburseState.NONE,
+                    reimburseState = reimburseState,
                     excludeFromStats = excludeFromStats,
                     excludeFromBudget = excludeFromBudget,
                 ),
@@ -1214,6 +1281,7 @@ class MainViewModel : ViewModel() {
         transferToAccount: String = "",
         splits: List<PaymentSplit> = emptyList(),
         refundedCents: Long = 0L,
+        feeCents: Long = 0L,
     ) {
         balanceDeltas(
             account = account,
@@ -1223,6 +1291,7 @@ class MainViewModel : ViewModel() {
             transferToAccount = transferToAccount,
             splits = splits,
             refundedCents = refundedCents,
+            feeCents = feeCents,
         ).forEach { (name, delta) -> accountRepository.adjustBalance(name, delta) }
     }
 
@@ -1313,23 +1382,6 @@ class MainViewModel : ViewModel() {
         // 空集合由 deleteAndRollback 兜底返回 NoMatch，这里无需重复判空
         viewModelScope.launch {
             deleteAndRollback(transactions.value.filter { it.id in ids }, onResult)
-        }
-    }
-
-    /**
-     * 批量改分类：只改 categoryId，不动金额与账户，**无需调整余额**。
-     * 一次事务写入；返回受影响的笔数（-1 = 失败）。
-     */
-    fun updateBillsCategory(ids: Collection<Long>, categoryId: String, onResult: (Int) -> Unit) {
-        val targets = transactions.value.filter { it.id in ids }
-        if (targets.isEmpty()) {
-            onResult(0)
-            return
-        }
-        viewModelScope.launch {
-            runCatching { repository.updateAll(targets.map { it.copy(categoryId = categoryId) }) }
-                .onSuccess { onResult(targets.size) }
-                .onFailure { onResult(-1) }
         }
     }
 
@@ -1484,6 +1536,7 @@ class MainViewModel : ViewModel() {
             BudgetCalculator.of(
                 Budget(categoryId = "", periodType = BudgetPeriodType.MONTH, amountCents = fallbackAmount),
                 fallbackSpent,
+                monthStartDay = monthStartDay,
             )
         } else {
             null
@@ -1500,6 +1553,10 @@ class MainViewModel : ViewModel() {
         amountCents: Long,
         note: String,
         account: String,
+        toAccount: String = "",
+        tags: List<String> = emptyList(),
+        excludeFromStats: Boolean = false,
+        excludeFromBudget: Boolean = false,
         freq: RecurrenceFreq,
         startDate: LocalDate,
         ledgerId: String = currentLedger.value,
@@ -1510,6 +1567,10 @@ class MainViewModel : ViewModel() {
             amountCents = amountCents,
             note = note,
             account = account,
+            toAccount = toAccount,
+            tags = tags,
+            excludeFromStats = excludeFromStats,
+            excludeFromBudget = excludeFromBudget,
             freq = freq,
             nextRunDate = startDate,
             ledgerId = ledgerId,
@@ -1548,60 +1609,35 @@ class MainViewModel : ViewModel() {
 
     /** 立即按规则生成一笔，并把下次执行日期推进一个周期 */
     fun runRecurringRuleNow(rule: RecurringRule) {
-        val idx = indexOfRule(rule)
-        if (idx >= 0) recurringRules[idx] = rule.copy(nextRunDate = LocalDate.now())
-        processRecurringRules()
+        viewModelScope.launch {
+            // 先把「下次执行」改成今天落库：RecurringRunner 以库里的日期判定到期，
+            // 只改内存的话后台执行器读不到这次改动
+            runCatching { recurringRuleRepository.update(rule.copy(nextRunDate = LocalDate.now())) }
+            processRecurringRules()
+        }
     }
 
     private fun indexOfRule(rule: RecurringRule): Int =
         if (rule.id != 0L) recurringRules.indexOfFirst { it.id == rule.id }
         else recurringRules.indexOfFirst { it === rule }
 
-    /** 检查并执行到期的周期记账规则 */
+    /**
+     * 检查并执行到期的周期记账规则。
+     *
+     * 落库逻辑在 [RecurringRunner]（与 09:05 的后台闹钟共用一份实现）：打开应用时
+     * 先跑一遍补上「关 App 期间到期」的规则，跑完重载规则让「下次执行」跟库对齐。
+     */
     fun processRecurringRules() {
-        val today = LocalDate.now()
-        var generated = 0
-        recurringRules.forEach { rule ->
-            if (rule.enabled && rule.nextRunDate <= today) {
-                // 生成交易
-                addTransaction(
-                    type = rule.type,
-                    categoryId = rule.categoryId,
-                    amountCents = rule.amountCents,
-                    note = rule.note,
-                    account = rule.account,
-                    date = rule.nextRunDate,
-                    // 用规则自己的账本，而不是「生成时打开的账本」——
-                    // 否则用户切到别的账本时，房租会被记到工作账本里
-                    ledgerId = rule.ledgerId,
-                    recordSource = RecordSource.RECURRING,
-                )
-                // 更新下次执行日期（内存 + 数据库持久化，避免重启后重复生成）
-                val nextDate = when (rule.freq) {
-                    RecurrenceFreq.DAILY -> rule.nextRunDate.plusDays(1)
-                    RecurrenceFreq.WEEKLY -> rule.nextRunDate.plusWeeks(1)
-                    RecurrenceFreq.MONTHLY -> rule.nextRunDate.plusMonths(1)
-                    RecurrenceFreq.YEARLY -> rule.nextRunDate.plusYears(1)
-                }
-                val updated = rule.copy(nextRunDate = nextDate)
-                val idx = recurringRules.indexOf(rule)
-                if (idx >= 0) recurringRules[idx] = updated
-                viewModelScope.launch { recurringRuleRepository.update(updated) }
-                generated++
+        val appContext = BudgetComponents.contextOrNull() ?: return
+        viewModelScope.launch {
+            val booked = RecurringRunner.run(appContext)
+            runCatching {
+                recurringRules.clear()
+                recurringRules.addAll(recurringRuleRepository.rules.first())
+            }.onFailure {
+                Log.w("MainViewModel", "周期记账规则重载失败", it)
             }
-        }
-        // 自动记账不再静默：有规则执行就汇总通知一条（样式见偏好设置的「超级岛通知」开关）
-        if (generated > 0) {
-            // 焦点通知/岛发送含 binder 调用与 bypass 等待，放 IO 线程避免卡主线程
-            viewModelScope.launch(Dispatchers.IO) {
-                BudgetComponents.contextOrNull()?.let { appContext ->
-                    NotificationHelper.sendRecurringNotice(
-                        appContext,
-                        title = "周期账单已自动记账",
-                        body = "按规则自动记了 $generated 笔账，点击查看周期账单",
-                    )
-                }
-            }
+            if (booked > 0) Log.i("MainViewModel", "周期记账执行 $booked 条")
         }
     }
 

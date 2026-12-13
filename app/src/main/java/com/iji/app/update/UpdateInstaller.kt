@@ -29,7 +29,7 @@ import java.util.zip.ZipFile
  *   任一层不过就删包并报出具体原因，而不是拉起安装器让系统弹「解析失败」。
  *
  * 下载地址是更新源给的 [UpdateChecker.UpdateInfo.downloadUrl] 不透明直链，无鉴权；
- * Gitee Release / R2 附件的 302 由 OkHttp 自动跟随。调试期若该地址指向 pdf，
+ * GitHub / Gitee Release 与 R2 附件的 302 由 OkHttp 自动跟随。调试期若该地址指向 pdf，
  * 会在这里被 ZIP 头校验如实拦下——换成真 apk 即通，不做「假装能装」的放行。
  */
 object UpdateInstaller {
@@ -252,7 +252,7 @@ object UpdateInstaller {
         }
     }.getOrDefault(false)
 
-    /** 下载用客户端：自动跟随 302（Gitee Release / R2 附件都会跳 CDN） */
+    /** 下载用客户端：自动跟随 302（GitHub / Gitee Release 与 R2 附件都会跳 CDN） */
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(20, TimeUnit.SECONDS)

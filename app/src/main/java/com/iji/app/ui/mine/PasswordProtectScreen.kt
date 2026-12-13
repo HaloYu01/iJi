@@ -26,7 +26,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.iji.app.lock.AppLockManager
 import com.iji.app.ui.components.ijiTopBarContentPadding
+import com.iji.app.ui.components.ijiPageBottomPadding
 import com.iji.app.ui.theme.AppleRed
+import com.iji.app.ui.components.ijiSwitchColors
 import com.iji.app.ui.theme.MiuixPrimary
 import com.iji.app.ui.theme.TextSecondary
 import top.yukonga.miuix.kmp.basic.Card
@@ -58,7 +60,7 @@ fun PasswordProtectScreen(
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = LocalDimens.current.screenPadding)
-                .padding(top = ijiTopBarContentPadding(), bottom = 32.dp),
+                .padding(top = ijiTopBarContentPadding(), bottom = ijiPageBottomPadding(32.dp)),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Card(
@@ -83,7 +85,7 @@ fun PasswordProtectScreen(
                         } else {
                             showCloseVerify = true
                         }
-                    })
+                    }, colors = ijiSwitchColors())
                 }
             }
 
@@ -140,6 +142,7 @@ fun PasswordProtectScreen(
                     }
                     Switch(
                         checked = fingerprintEnabled,
+                        colors = ijiSwitchColors(),
                         onCheckedChange = {
                             if (enabled && fingerprintAvailable) {
                                 fingerprintEnabled = it
@@ -161,7 +164,7 @@ fun PasswordProtectScreen(
                 Text(
                     "注意事项：",
                     style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Medium,
                     color = TextSecondary,
                 )
                 Spacer(Modifier.height(8.dp))

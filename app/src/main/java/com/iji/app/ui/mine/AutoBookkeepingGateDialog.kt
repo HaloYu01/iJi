@@ -13,6 +13,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -23,6 +24,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.iji.app.accessibility.AutoBookkeepingPrefs
 import com.iji.app.accessibility.CapturePreferences
 import com.iji.app.accessibility.PaymentAccessibilityStatus
@@ -43,9 +47,7 @@ import top.yukonga.miuix.kmp.basic.CardDefaults
 private fun autoGateItems(context: Context, auto: Boolean): List<CheckItem> {
     val byKey = detectPermissions(context).associateBy { it.key }
     if (auto) {
-        return listOf(KEY_ACCESSIBILITY, KEY_NOTIFICATION, KEY_OVERLAY).mapNotNull { byKey[it] } +
-            // 非小米机型没有厂商省电策略（SKIP），列进来只会让人以为有项没解决
-            listOfNotNull(byKey[KEY_MIUI_POWER]?.takeIf { it.status != CheckStatus.SKIP })
+        return listOf(KEY_ACCESSIBILITY, KEY_NOTIFICATION, KEY_OVERLAY).mapNotNull { byKey[it] }
     }
     // 有 Shizuku 时无障碍只是备选，标红会让用 Shizuku 的人永远合不了闸
     val shizukuReady = ShizukuBridge.state(context) == ShizukuState.READY
@@ -93,7 +95,20 @@ internal fun AutoBookkeepingGateDialog(
     val scope = rememberCoroutineScope()
 
     var localKey by remember { mutableIntStateOf(0) }
-    var showMiuiPowerDialog by remember { mutableStateOf(false) }
+    var showBatteryConfirm by remember { mutableStateOf(false) }
+    var pendingBatteryConfirm by remember { mutableStateOf(false) }
+    // 确认弹窗等从系统授权框回来再弹：跳转是异步的，立即弹会跟系统框叠在一起
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && pendingBatteryConfirm) {
+                pendingBatteryConfirm = false
+                showBatteryConfirm = true
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     // 收起动画期间保留上次清单，否则弹窗滑出时会先塌成空壳
     var items by remember { mutableStateOf<List<CheckItem>>(emptyList()) }
     LaunchedEffect(show, auto, refreshKey, localKey) {
@@ -127,7 +142,8 @@ internal fun AutoBookkeepingGateDialog(
                 }
             },
         )
-        if (item.key == KEY_MIUI_POWER && jumped) showMiuiPowerDialog = true
+        // 记下待确认，等从系统授权框回来（ON_RESUME）再弹，避免跟系统框同屏叠加
+        if (item.key == KEY_BATTERY && jumped) pendingBatteryConfirm = true
     }
 
     IjiDialog(
@@ -164,13 +180,12 @@ internal fun AutoBookkeepingGateDialog(
         }
     }
 
-    MiuiPowerConfirmDialog(
-        show = showMiuiPowerDialog,
+    BatteryOptConfirmDialog(
+        show = showBatteryConfirm,
         onConfirm = {
-            showMiuiPowerDialog = false
-            AutoBookkeepingPrefs.setMiuiPowerConfirmed(context, true)
+            showBatteryConfirm = false
             localKey++
         },
-        onDismiss = { showMiuiPowerDialog = false },
+        onDismiss = { showBatteryConfirm = false },
     )
 }

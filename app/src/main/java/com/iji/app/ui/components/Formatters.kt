@@ -56,6 +56,29 @@ fun formatDay(date: LocalDate): String {
 }
 
 /**
+ * 当天的第几分钟 → 时间文本；-1（只记到天）返回空串。
+ *
+ * 小时制唯一出口：24h → `13:05`；12h → `下午1:05`（`a` 随中文 Locale 出上午/下午）。
+ * 账单时间、悬浮窗、时间选择滚轮共用，别在各处再写 `%02d:%02d`。
+ */
+fun formatTime(minuteOfDay: Int, is24Hour: Boolean): String {
+    if (minuteOfDay < 0) return ""
+    val safe = minuteOfDay.coerceIn(0, 24 * 60 - 1)
+    if (is24Hour) return String.format(Locale.US, "%02d:%02d", safe / 60, safe % 60)
+    val h = safe / 60
+    val meridiem = if (h < 12) "上午" else "下午"
+    val h12 = (h + 11) % 12 + 1
+    return "$meridiem$h12:${String.format(Locale.US, "%02d", safe % 60)}"
+}
+
+/** 「时」的滚轮 label：24h → `09`；12h → `上午9`（hour 保持 0..23 数据值，仅显示转换） */
+fun formatHourLabel(hour: Int, is24Hour: Boolean): String {
+    if (is24Hour) return String.format(Locale.US, "%02d", hour)
+    val meridiem = if (hour < 12) "上午" else "下午"
+    return meridiem + ((hour + 11) % 12 + 1)
+}
+
+/**
  * 把用户输入的金额字符串解析为「分」。
  *
  * 解析策略：整数部分必须合法，否则返回 0；小数部分非法（如 `12.` / `12.abc`）按 0 分处理、

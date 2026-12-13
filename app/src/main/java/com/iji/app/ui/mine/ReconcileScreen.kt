@@ -41,7 +41,7 @@ import com.iji.app.ui.components.IjiDialog
 import com.iji.app.ui.components.TransactionRow
 import com.iji.app.ui.components.WheelOptionDialog
 import com.iji.app.ui.components.ijiTopBarContentPadding
-import com.iji.app.ui.theme.AppleTertiaryBackground
+import com.iji.app.ui.components.ijiPageBottomPadding
 import com.iji.app.ui.theme.LocalDimens
 import com.iji.app.ui.theme.MiuixPrimary
 import com.iji.app.ui.theme.Radius
@@ -111,7 +111,7 @@ fun ReconcileScreen(
                 start = LocalDimens.current.screenPadding,
                 end = LocalDimens.current.screenPadding,
                 top = ijiTopBarContentPadding(),
-                bottom = 32.dp,
+                bottom = ijiPageBottomPadding(32.dp),
             ),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -128,7 +128,7 @@ fun ReconcileScreen(
                                 Text(
                                     "${pending.size} 笔",
                                     style = MaterialTheme.typography.headlineMedium,
-                                    fontWeight = FontWeight.Bold,
+                                    fontWeight = FontWeight.Medium,
                                 )
                             }
                             Text(
@@ -143,7 +143,7 @@ fun ReconcileScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(Radius.lg))
-                                .background(AppleTertiaryBackground)
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
                                 .clickable { showScopePicker = true }
                                 .padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -214,7 +214,7 @@ fun ReconcileScreen(
                     Text(
                         "已对账（${done.size}）",
                         style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Medium,
                         color = TextSecondary,
                         modifier = Modifier.padding(top = 6.dp),
                     )
@@ -304,7 +304,7 @@ private fun FilterChip(
         modifier = Modifier
             .heightIn(min = 44.dp)
             .clip(shape)
-            .background(if (active) MiuixPrimary.copy(alpha = 0.14f) else AppleTertiaryBackground)
+            .background(if (active) MiuixPrimary.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant)
             .then(if (active) Modifier.border(1.dp, MiuixPrimary.copy(alpha = 0.4f), shape) else Modifier)
             .clickable(onClick = onClick)
             .semantics { selected = active }

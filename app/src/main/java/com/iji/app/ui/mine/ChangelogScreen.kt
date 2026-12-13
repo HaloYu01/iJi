@@ -38,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iji.app.ui.components.ijiTopBarContentPadding
+import com.iji.app.ui.components.ijiPageBottomPadding
 import com.iji.app.ui.theme.LocalDimens
 import com.iji.app.ui.theme.MiuixPrimary
 import com.iji.app.ui.theme.Radius
@@ -61,7 +62,7 @@ fun ChangelogScreen(onBack: () -> Unit) {
                 top = ijiTopBarContentPadding(),
                 start = LocalDimens.current.screenPadding,
                 end = LocalDimens.current.screenPadding,
-                bottom = 32.dp,
+                bottom = ijiPageBottomPadding(32.dp),
             ),
             verticalArrangement = Arrangement.spacedBy(LocalDimens.current.cardGap),
         ) {
@@ -117,7 +118,7 @@ private fun ChangelogEntryCard(
                     )
                     Text(
                         text = entry.date,
-                        fontSize = 12.sp,
+                        fontSize = 13.sp,
                         color = TextSecondary,
                         modifier = Modifier.padding(top = 2.dp),
                     )
@@ -126,7 +127,7 @@ private fun ChangelogEntryCard(
                     Spacer(Modifier.width(8.dp))
                     Text(
                         text = "当前版本",
-                        fontSize = 10.5.sp,
+                        fontSize = 11.sp,
                         color = MiuixPrimary,
                         modifier = Modifier
                             .clip(RoundedCornerShape(Radius.pill))

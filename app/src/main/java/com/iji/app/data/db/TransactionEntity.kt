@@ -65,4 +65,7 @@ data class TransactionEntity(
     /** 关联账单 id（逗号分隔；id 是时间戳，不含逗号） */
     @ColumnInfo(defaultValue = "")
     val relatedIds: String = "",
+    /** 转账手续费（分，正数）；仅转账有语义，从转出账户额外扣除 */
+    @ColumnInfo(defaultValue = "0")
+    val feeCents: Long = 0L,
 )

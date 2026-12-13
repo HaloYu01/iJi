@@ -167,4 +167,38 @@ class LocalRuleEngineTest {
         assertTrue(rulesFromJson("{}").isEmpty())
         assertTrue(rulesFromJson("not json").isEmpty())
     }
+
+    @Test
+    fun `分类改名后引用旧名的规则全部跟随`() {
+        val rules = listOf(
+            rule("builtin", "餐饮", listOf("饭"), builtin = true),
+            rule("user", "餐饮", listOf("奶茶")),
+        )
+        val renamed = LocalRuleStore.renamedRules(rules, "餐饮", "伙食")!!
+        assertEquals("伙食", renamed[0].category)
+        assertEquals("伙食", renamed[1].category)
+        // 显示名不动：那是用户可改的命名，只同步落点
+        assertEquals("餐饮", renamed[0].name)
+    }
+
+    @Test
+    fun `自动记忆规则改名时显示名一并重生成`() {
+        val auto = LocalRule(
+            id = "auto-1",
+            name = "自动 · 餐饮",
+            category = "餐饮",
+            keywords = listOf("瑞幸"),
+            auto = true,
+        )
+        val renamed = LocalRuleStore.renamedRules(listOf(auto), "餐饮", "伙食")!!
+        assertEquals("伙食", renamed[0].category)
+        assertEquals("自动 · 伙食", renamed[0].name)
+    }
+
+    @Test
+    fun `没有规则引用旧名时不落盘`() {
+        val rules = listOf(rule("x", "交通", listOf("地铁")))
+        assertNull(LocalRuleStore.renamedRules(rules, "餐饮", "伙食"))
+        assertNull(LocalRuleStore.renamedRules(rules, "交通", "交通"))
+    }
 }

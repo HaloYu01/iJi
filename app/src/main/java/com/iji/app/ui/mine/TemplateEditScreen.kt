@@ -61,6 +61,7 @@ import com.iji.app.ui.components.LocalSnackbarController
 import com.iji.app.ui.add.TagSelectDialog
 import com.iji.app.ui.components.formatMoney
 import com.iji.app.ui.components.ijiTopBarContentPadding
+import com.iji.app.ui.components.ijiPageBottomPadding
 import com.iji.app.ui.theme.IjiIconSize
 import com.iji.app.ui.theme.IncomeGreen
 import com.iji.app.ui.theme.LocalDimens
@@ -70,7 +71,7 @@ import com.iji.app.ui.theme.TextSecondary
 import com.iji.app.ui.theme.minTouchTarget
 import com.iji.app.ui.util.ijiFormFillColor
 import kotlinx.coroutines.launch
-import top.yukonga.miuix.kmp.basic.IconButton
+import com.iji.app.ui.components.topbar.LiquidTopBarButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.ChevronForward
 import top.yukonga.miuix.kmp.icon.extended.Close
@@ -155,18 +156,15 @@ fun TemplateEditScreen(templateId: String, onBack: () -> Unit) {
     MineSubPage(
         title = if (editId == null) "新建模板" else "编辑模板",
         onBack = onBack,
-        endAction = {
-            IconButton(
+        endAction = { backdropAlpha, shadowAlpha ->
+            LiquidTopBarButton(
                 onClick = { save() },
-                modifier = Modifier.minTouchTarget().ijiIconFocusRing(),
-            ) {
-                Icon(
-                    MiuixIcons.Ok,
-                    contentDescription = "保存",
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(IjiIconSize.Action),
-                )
-            }
+                icon = MiuixIcons.Ok,
+                contentDescription = "保存",
+                backdrop = LocalSubPageTopBarBackdrop.current,
+                backdropAlpha = backdropAlpha,
+                shadowAlpha = shadowAlpha,
+            )
         },
     ) {
         val d = draft
@@ -179,7 +177,7 @@ fun TemplateEditScreen(templateId: String, onBack: () -> Unit) {
                     .weight(1f)
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = LocalDimens.current.screenPadding)
-                    .padding(top = ijiTopBarContentPadding(), bottom = 32.dp),
+                    .padding(top = ijiTopBarContentPadding(), bottom = ijiPageBottomPadding(32.dp)),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 IjiFormCard {
@@ -485,7 +483,7 @@ private fun CategoryIconCell(
             category.name,
             style = MaterialTheme.typography.bodySmall,
             color = if (selected) accent else TextSecondary,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,

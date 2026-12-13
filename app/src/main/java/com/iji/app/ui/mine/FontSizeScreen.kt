@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.iji.app.ui.FontScaleState
 import com.iji.app.ui.components.ijiTopBarContentPadding
+import com.iji.app.ui.components.ijiPageBottomPadding
 import com.iji.app.ui.theme.AppleRed
 import com.iji.app.ui.theme.LocalDimens
 import com.iji.app.ui.theme.MiuixPrimary
@@ -70,7 +71,7 @@ fun FontSizeScreen(
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = LocalDimens.current.screenPadding)
-                .padding(top = ijiTopBarContentPadding(), bottom = 32.dp),
+                .padding(top = ijiTopBarContentPadding(), bottom = ijiPageBottomPadding(32.dp)),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             // 预览卡片
@@ -87,7 +88,7 @@ fun FontSizeScreen(
                     Text(
                         "本月收入 15,200.00",
                         fontSize = fontSize.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Medium,
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
@@ -111,7 +112,11 @@ fun FontSizeScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text("字体大小", style = MaterialTheme.typography.bodyLarge)
+                        // 与设置行同口径：标题 17sp Medium（bodyLarge 档本身 16sp/400）
+                        Text(
+                            "字体大小",
+                            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp, fontWeight = FontWeight.Medium),
+                        )
                         // 档位 + 具体值一起给：光有 sp 数字用户不知道算大算小
                         Text(
                             "${FontScaleState.label(fontSize)} · ${fontSize.toInt()}sp",
@@ -177,7 +182,7 @@ fun FontSizeScreen(
                         .padding(vertical = 16.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text("保存", color = MiuixPrimary, fontWeight = FontWeight.SemiBold)
+                    Text("保存", color = MiuixPrimary, fontWeight = FontWeight.Medium)
                 }
             }
         }

@@ -32,16 +32,37 @@ object AiConfig {
         val name: String,
         val defaultUrl: String,
         val defaultModel: String,
+        /** 内置模型候选（引导页下拉用）；空 = 无预设，模型只能手填 */
+        val models: List<String> = emptyList(),
     )
 
     val providers = listOf(
-        Provider("zhipu", "智谱 GLM", "https://open.bigmodel.cn/api/paas/v4/chat/completions", "glm-4-flash"),
-        Provider("openai", "OpenAI", "https://api.openai.com/v1/chat/completions", "gpt-4o-mini"),
-        Provider("deepseek", "DeepSeek", "https://api.deepseek.com/chat/completions", "deepseek-chat"),
-        Provider("qwen", "通义千问", "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions", "qwen-plus"),
-        Provider("moonshot", "Kimi", "https://api.moonshot.cn/v1/chat/completions", "moonshot-v1-8k"),
+        // 2026-12 官方在售模型；deepseek-chat/reasoner 旧别名官方公告 2026-07 起停用，必须用新 ID
+        Provider(
+            "zhipu", "智谱 GLM", "https://open.bigmodel.cn/api/paas/v4/chat/completions", "glm-4.7-flash",
+            models = listOf("glm-4.7-flash", "glm-4.7", "glm-4.6"),
+        ),
+        Provider(
+            "openai", "OpenAI", "https://api.openai.com/v1/chat/completions", "gpt-5-mini",
+            models = listOf("gpt-5-mini", "gpt-5.2", "gpt-5.4"),
+        ),
+        Provider(
+            "deepseek", "DeepSeek", "https://api.deepseek.com/chat/completions", "deepseek-v4-flash",
+            models = listOf("deepseek-v4-flash", "deepseek-v4-pro"),
+        ),
+        Provider(
+            "qwen", "通义千问", "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions", "qwen3.8-flash",
+            models = listOf("qwen3.8-flash", "qwen3.7-plus", "qwen4-max"),
+        ),
+        Provider(
+            "moonshot", "Kimi", "https://api.moonshot.cn/v1/chat/completions", "kimi-k3",
+            models = listOf("kimi-k3", "kimi-k3.1-pro"),
+        ),
         Provider("custom", "自定义", "", ""),
     )
+
+    /** 模型下拉里「手填」选项的固定文案：选中它才露出输入框（Nexio modelCustom 同构） */
+    const val MODEL_CUSTOM_LABEL = "自定义"
 
     fun getProvider(context: Context): String =
         SettingsRepository.getString(context, KEY_PROVIDER, "zhipu")

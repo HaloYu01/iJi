@@ -41,6 +41,7 @@ import com.iji.app.ui.components.StateView
 import com.iji.app.ui.components.TransactionRow
 import com.iji.app.ui.components.formatMoney
 import com.iji.app.ui.components.ijiTopBarContentPadding
+import com.iji.app.ui.components.ijiPageBottomPadding
 import com.iji.app.ui.components.ijiTopBarRecordHeight
 import com.iji.app.ui.components.topbar.LiquidTopBarButton
 import com.iji.app.ui.components.topbar.rememberTopBarScrollBehavior
@@ -78,7 +79,8 @@ fun CalendarScreen(
     onNavigateBillDetail: (Long) -> Unit = {},
     viewModel: MainViewModel = sharedMainViewModel(),
 ) {
-    val monthState by viewModel.monthUiState.collectAsStateWithLifecycle()
+    // 日历网格是自然月语义，数据刻意不跟「月开始日」口径（见 MainViewModel.calendarUiState）
+    val monthState by viewModel.calendarUiState.collectAsStateWithLifecycle()
     val monthSummaries = monthState.summaries
     val selectedMonth by viewModel.selectedMonth.collectAsStateWithLifecycle()
 
@@ -135,7 +137,7 @@ fun CalendarScreen(
             // bottom 96dp：与统计页一致，给悬浮底栏让位，末条账单不会被遮住
             contentPadding = PaddingValues(
                 top = ijiTopBarContentPadding() + 12.dp,
-                bottom = 96.dp,
+                bottom = ijiPageBottomPadding(96.dp),
             ),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -215,7 +217,7 @@ private fun DayBillsCard(
                         // 星期紧跟日期放进括号（用户要求），不再作为独立副文案放右侧
                         if (date == today) "今天（$weekday）" else "${date.monthValue}月${date.dayOfMonth}日（$weekday）",
                         style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Medium,
                         modifier = Modifier.weight(1f),
                     )
                     if (bills.isNotEmpty()) {

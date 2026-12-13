@@ -26,9 +26,6 @@ android {
     namespace = "com.iji.app"
     // miuix 0.9.3 要求 compileSdk 37+（AGP 8.7.3 最高推荐 35，已在 gradle.properties 中显式抑制该告警）
     compileSdk = 37
-    // 钉在 35：36.0.0 的 aidl 会把调用命令行（含中文用户名路径的 GBK 字节）写进生成文件头，
-    // javac 按 UTF-8 读直接报「不可映射字符」——2026-10-30 实测
-    buildToolsVersion = "35.0.0"
 
     defaultConfig {
         // 应用身份，2026-11-13 由 com.iji.app 迁来；namespace（代码包）不变
@@ -39,8 +36,8 @@ android {
         targetSdk = 36
         // 版本口径：versionName 与 AboutData.changelogData 的第一条必须对应；
         // 发布日期只记在更新日志里，页面通过 changelogOf(versionName) 取，不另设常量。
-        versionCode = 8
-        versionName = "1.0.5"
+        versionCode = 9
+        versionName = "1.0.6"
     }
 
     signingConfigs {
@@ -144,6 +141,8 @@ dependencies {
     implementation(libs.miuix.icons)
     // Miuix 核心组件库（MiuixButton / MiuixCard / MiuixTopAppBar / MiuixSwitch 等）
     implementation(libs.miuix.ui)
+    // 纹理模糊玻璃（textureBlur/BlendColorEntry），关于页卡片采样光晕背景用（Nexio 同管线）
+    implementation(libs.miuix.blur)
     // Miuix squircle 平滑圆角
     implementation(libs.miuix.squircle)
     // Miuix 弹层（OverlayDialog / OverlayBottomSheet）内部使用 NavigationBackHandler，

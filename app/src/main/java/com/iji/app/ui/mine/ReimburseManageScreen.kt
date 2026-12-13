@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import com.iji.app.ui.components.ijiTopBarContentPadding
+import com.iji.app.ui.components.ijiPageBottomPadding
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -30,11 +31,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.compose.foundation.shape.RoundedCornerShape
 import com.iji.app.MainViewModel
 import com.iji.app.data.model.ReimburseState
 import com.iji.app.data.model.Transaction
 import com.iji.app.data.model.netCents
 import com.iji.app.data.repository.CategoryCatalog
+import com.iji.app.ui.assets.isBorrowOrder
 import com.iji.app.ui.components.CategoryIconImage
 import com.iji.app.ui.components.formatMoney
 import com.iji.app.ui.theme.AppleOrange
@@ -49,7 +52,7 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import com.iji.app.ui.util.sharedMainViewModel
 
 /**
- * 应收 / 垫付管理页。
+ * 报销核销页（原「应收 / 垫付」，名称统一到「报销」）。
  *
  * `Transaction` 上的 `reimburseState` / `counterparty` 两个字段早已落地，但一直没有界面，
  * 用户无从把「替同事垫的钱」标成已收回 —— 这是最容易丢钱的一段。本页补齐：
@@ -57,28 +60,34 @@ import com.iji.app.ui.util.sharedMainViewModel
  * - 按**对方**归集（counterparty），一眼看出谁还欠着多少
  * - 每笔可就地核销（PENDING → SETTLED）
  * - 顶部汇总待收回 / 已结清
+ * - 借入 / 借出行不在此页：借贷状态与报销共用同一字段，但归借贷页管理
  */
 @Composable
 fun ReimburseManageScreen(
     onBack: () -> Unit,
+    /** 点账单行进详情：核销前先看清这笔钱的前因后果 */
+    onOpenBill: (Long) -> Unit = {},
     app: MainViewModel = sharedMainViewModel(),
 ) {
     val transactions by app.transactions.collectAsStateWithLifecycle()
 
-    val related = transactions.filter { it.reimburseState != ReimburseState.NONE }
+    // 借入 / 借出行虽共用 reimburseState 字段，但归借贷页管理，这里只看报销 / 垫付
+    val related = transactions.filter {
+        it.reimburseState != ReimburseState.NONE && !it.isBorrowOrder
+    }
     // 待确认（对方说还了 / 我已还待确认）的钱还没真正落袋，和待收回一起算，避免汇总额突然变少。
     // 净额口径：垫付被退款冲减的部分（refundedCents）不再算待收回
     val pendingCents = related.filter { it.reimburseState.isOpen }
         .sumOf { it.netCents }
     val settledCents = related.filter { it.reimburseState == ReimburseState.SETTLED }
         .sumOf { it.netCents }
-    // 按对方归集；未填写对方的归到「未注明」一组，避免这类记录被悄悄漏掉
+    // 按对方归集；未填写对方的归到「待确认」一组（待确认对方是谁），避免这类记录被悄悄漏掉
     val groups = related
-        .groupBy { it.counterparty.ifBlank { "未注明" } }
+        .groupBy { it.counterparty.ifBlank { "待确认" } }
         .toList()
         .sortedByDescending { (_, list) -> list.filter { it.reimburseState.isOpen }.sumOf { it.netCents } }
 
-    MineSubPage(title = "应收 / 垫付", onBack = onBack) {
+    MineSubPage(title = "报销", onBack = onBack) {
         if (related.isEmpty()) {
             Box(
                 modifier = Modifier
@@ -87,7 +96,7 @@ fun ReimburseManageScreen(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    "暂无垫付 / 借款记录\n记账时在「更多」里选择「待收回」即可加入",
+                    "暂无报销记录\n记一笔支出时点「报销」标记即可加入",
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary,
                 )
@@ -127,7 +136,7 @@ fun ReimburseManageScreen(
             contentPadding = PaddingValues(
                 start = LocalDimens.current.screenPadding,
                 end = LocalDimens.current.screenPadding,
-                bottom = 32.dp,
+                bottom = ijiPageBottomPadding(32.dp),
             ),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -144,7 +153,7 @@ fun ReimburseManageScreen(
                         Text(
                             name,
                             style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Medium,
                             modifier = Modifier.weight(1f),
                         )
                         // 用 != 0L 而非 > 0L：超退后合计可能为负，> 0L 会把「待收回」误显示成「已结清」
@@ -166,6 +175,7 @@ fun ReimburseManageScreen(
                 items(list.size) { index ->
                     ReimburseRow(
                         tx = list[index],
+                        onOpen = { onOpenBill(list[index].id) },
                         onSettle = { app.setReimburseState(list[index], ReimburseState.SETTLED) },
                         onReopen = { app.setReimburseState(list[index], ReimburseState.PENDING) },
                     )
@@ -195,7 +205,7 @@ private fun SummaryCell(
             Text(
                 formatMoney(cents),
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Medium,
                 color = color,
             )
         }
@@ -205,6 +215,7 @@ private fun SummaryCell(
 @Composable
 private fun ReimburseRow(
     tx: Transaction,
+    onOpen: () -> Unit,
     onSettle: () -> Unit,
     onReopen: () -> Unit,
 ) {
@@ -218,6 +229,9 @@ private fun ReimburseRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                // 整卡可点进详情；先裁出圆角，避免点击水波纹溢出卡片圆角
+                .clip(RoundedCornerShape(Radius.xl))
+                .clickable(onClick = onOpen)
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {

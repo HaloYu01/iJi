@@ -7,10 +7,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.ViewModelProvider
@@ -32,8 +32,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-import top.yukonga.miuix.kmp.theme.MiuixTheme
-
 /**
  * 必须保持继承 [ComponentActivity]，**不要**改成 `FragmentActivity` / `AppCompatActivity`：
  *
@@ -50,6 +48,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         // App 已在前台时通知点击走这里（singleTask，Activity 不重建），把路由转给 Compose 侧导航
         NavIntentHolder.post(intent.getStringExtra(NotificationHelper.EXTRA_NAV_ROUTE))
+        NotificationHelper.dismissReminderIfActioned(this, intent)
         handleOpenAddBill(intent)
         handleSharedImage(intent)
     }
@@ -62,6 +61,7 @@ class MainActivity : ComponentActivity() {
         ViewModelProvider(this).get(MainViewModel::class.java)
         // 冷启动即由通知唤起：把通知携带的目标路由交给 Compose 侧导航
         NavIntentHolder.post(intent.getStringExtra(NotificationHelper.EXTRA_NAV_ROUTE))
+        NotificationHelper.dismissReminderIfActioned(this, intent)
         handleOpenAddBill(intent)
         handleSharedImage(intent)
         // 上次没走完的分享截图（进程被杀 / 用户没进智能识别页）：缓存里的账单图不留过夜
@@ -80,6 +80,9 @@ class MainActivity : ComponentActivity() {
         // 初始化主题状态（统一走 SettingsRepository / DataStore，保留既有值）
         com.iji.app.ui.theme.ThemeState.themeMode =
             com.iji.app.data.repository.SettingsRepository.getString(this, "theme_mode", "system")
+        // 全局开关颜色（偏好设置「开关颜色」）：主题根的 LocalSwitchAccent 首帧就要用，
+        // 与主题模式同处冷启动载入
+        com.iji.app.ui.theme.SwitchAccentState.init(this)
         // 个人资料（头像 / 昵称）也要冷启动即读：顶栏「我的」入口在首页直接显示头像，
         // 不能等用户进过「我的」页（MineScreen 才 ensureInit）才生效
         com.iji.app.ui.mine.ProfileState.ensureInit(this)
@@ -117,22 +120,26 @@ class MainActivity : ComponentActivity() {
                     // 必须跟随 App 内选择的主题（ThemeState），不能只看系统深色：
                     // 系统浅色 + App 手动深色时，状态栏图标会留在深色底上不可见。
                     val isDark = com.iji.app.ui.util.isAppDarkTheme()
-                    val statusBarColor = MiuixTheme.colorScheme.surface
-                    val navigationBarColor = MiuixTheme.colorScheme.surface
 
                     SideEffect {
                         val window = (view.context as android.app.Activity).window
                         // 沉浸式：状态栏保持透明（enableEdgeToEdge 已设），让顶栏的 AGSL 模糊
                         // 延伸到状态栏区域。这里若刷成 surface 实色，顶部会出现一条与页面割裂的色块。
                         window.statusBarColor = android.graphics.Color.TRANSPARENT
-                        window.navigationBarColor = navigationBarColor.toArgb()
+                        // 底部手势小白条同样透明，让内容延伸到它后面（主页玻璃胶囊直接覆盖手势条），
+                        // 与 API 35+ 系统强制的 edge-to-edge 行为对齐；API 35+ 忽略此赋值，仅 30–34 生效。
+                        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.BAKLAVA) {
+                            window.navigationBarColor = android.graphics.Color.TRANSPARENT
+                        }
                         WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !isDark
                         WindowCompat.getInsetsController(window, view).isAppearanceLightNavigationBars = !isDark
                     }
 
                     Surface(
                         modifier = Modifier.fillMaxSize(),
-                        color = MiuixTheme.colorScheme.background,
+                        // 根 Surface 与各页统一走 MaterialTheme 背景（AppBackground*），
+                        // 不用 Miuix 默认底：玻璃模糊/转场露底时不再透出 Miuix 的出厂灰
+                        color = MaterialTheme.colorScheme.background,
                     ) {
                         IjiApp()
                     }

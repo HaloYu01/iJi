@@ -3,7 +3,8 @@
  * 运行：node smoke-test.mjs（不需要网络、令牌或 Cloudflare 账号）
  */
 import assert from 'node:assert/strict';
-import worker from './worker.js';
+// Node 22.18+ 默认剥离 TS 类型，可直接 import 源文件；wrangler 部署时同样读 worker.ts
+import worker from './worker.ts';
 
 const SHA = 'b'.repeat(64);
 const GH_URL = 'https://github.com/me/iji/releases/download/v1.0.0/iJi-1.0.0.apk';

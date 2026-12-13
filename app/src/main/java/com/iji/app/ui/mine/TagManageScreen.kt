@@ -11,7 +11,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
@@ -25,15 +24,18 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.iji.app.MainViewModel
 import com.iji.app.data.repository.TagStore
 import com.iji.app.ui.components.IjiDialog
+import com.iji.app.ui.components.IjiGlassBottomButton
+import com.iji.app.ui.components.glassBackdropRecord
+import com.iji.app.ui.components.rememberGlassBackdrop
 import com.iji.app.ui.components.IjiInlineIconAction
 import com.iji.app.ui.components.IjiSettingsDivider
 import com.iji.app.ui.components.LocalSnackbarController
 import com.iji.app.ui.components.ijiTopBarContentPadding
+import com.iji.app.ui.components.ijiPageBottomPadding
 import com.iji.app.ui.theme.AppleRed
 import com.iji.app.ui.theme.IjiIconSize
 import com.iji.app.ui.theme.IncomeGreen
 import com.iji.app.ui.theme.LocalDimens
-import com.iji.app.ui.theme.MiuixPrimary
 import com.iji.app.ui.theme.Radius
 import com.iji.app.ui.theme.TextSecondary
 import com.iji.app.ui.util.sharedMainViewModel
@@ -84,82 +86,82 @@ fun TagManageScreen(
     val inputFocus = remember { FocusRequester() }
 
     MineSubPage(title = "标签管理", onBack = onBack) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = LocalDimens.current.screenPadding)
-                .padding(top = ijiTopBarContentPadding(), bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            SmallTitle(
-                text = "全部标签（${tags.size}）",
-                insideMargin = PaddingValues(0.dp),
-            )
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                RuleLine("锁定：", "有账单在用就不能改名、删除；点整行可查看关联账单。")
-                RuleLine("可修改 / 删除：", "0 笔账单在用时才显示编辑（铅笔）与删除（×）图标，操作前会弹窗说明结果。")
-                RuleLine("原因：", "账单里的标签是记账时写入的，改标签池不会同步改账单，避免两边对不上。")
-            }
-
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                cornerRadius = Radius.xxl,
-                colors = CardDefaults.defaultColors(MaterialTheme.colorScheme.surface),
+        // 主操作钉底悬浮（玻璃采样只录内容列，按钮在页面里随转场滑入滑出）：
+        // 底部不垫任何块，内容从按钮下穿过
+        val contentGlass = rememberGlassBackdrop()
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .glassBackdropRecord(contentGlass)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = LocalDimens.current.screenPadding)
+                    .padding(top = ijiTopBarContentPadding(), bottom = ijiPageBottomPadding(96.dp)),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                if (tags.isEmpty()) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 32.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        Text("还没有标签", style = MaterialTheme.typography.bodyLarge)
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            "点下方「添加标签」建第一个",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary,
-                        )
-                    }
-                } else {
-                    Column {
-                        tags.forEachIndexed { index, tag ->
-                            TagRow(
-                                tag = tag,
-                                usage = usage,
-                                onOpenBills = { onOpenBills(tag) },
-                                onRename = {
-                                    input = tag
-                                    dialog = TagDialog.Rename(tag)
-                                },
-                                onDelete = { dialog = TagDialog.Delete(tag) },
+                SmallTitle(
+                    text = "全部标签（${tags.size}）",
+                    insideMargin = PaddingValues(0.dp),
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    RuleLine("锁定：", "有账单在用就不能改名、删除；点整行可查看关联账单。")
+                    RuleLine("可修改 / 删除：", "0 笔账单在用时才显示编辑（铅笔）与删除（×）图标，操作前会弹窗说明结果。")
+                    RuleLine("原因：", "账单里的标签是记账时写入的，改标签池不会同步改账单，避免两边对不上。")
+                }
+
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = Radius.xxl,
+                    colors = CardDefaults.defaultColors(MaterialTheme.colorScheme.surface),
+                ) {
+                    if (tags.isEmpty()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 20.dp, vertical = 32.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text("还没有标签", style = MaterialTheme.typography.bodyLarge)
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                "点下方「添加标签」建第一个",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary,
                             )
-                            if (index < tags.lastIndex) IjiSettingsDivider()
+                        }
+                    } else {
+                        Column {
+                            tags.forEachIndexed { index, tag ->
+                                TagRow(
+                                    tag = tag,
+                                    usage = usage,
+                                    onOpenBills = { onOpenBills(tag) },
+                                    onRename = {
+                                        input = tag
+                                        dialog = TagDialog.Rename(tag)
+                                    },
+                                    onDelete = { dialog = TagDialog.Delete(tag) },
+                                )
+                                if (index < tags.lastIndex) IjiSettingsDivider()
+                            }
                         }
                     }
                 }
             }
 
-            Box(
+            IjiGlassBottomButton(
+                text = "添加标签",
+                onClick = {
+                    input = ""
+                    dialog = TagDialog.Add
+                },
+                backdrop = contentGlass.backdrop,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(Radius.xxl))
-                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f))
-                    .clickable {
-                        input = ""
-                        dialog = TagDialog.Add
-                    }
-                    .padding(vertical = 16.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    "+ 添加标签",
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = FontWeight.Medium,
-                    color = MiuixPrimary,
-                )
-            }
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = LocalDimens.current.screenPadding)
+                    .navigationBarsPadding()
+                    .padding(bottom = 10.dp),
+            )
         }
     }
 
@@ -314,7 +316,7 @@ private fun ImpactHint(result: String, impact: String) {
 private fun RuleLine(label: String, text: String) {
     Text(
         buildAnnotatedString {
-            withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(label) }
+            withStyle(SpanStyle(fontWeight = FontWeight.Medium)) { append(label) }
             append(text)
         },
         style = MaterialTheme.typography.bodySmall,
@@ -335,7 +337,7 @@ private fun TagBadge() {
         Text(
             "#",
             fontSize = 18.sp,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Medium,
             color = IncomeGreen,
         )
     }

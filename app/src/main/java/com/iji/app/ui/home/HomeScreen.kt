@@ -30,6 +30,8 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -37,6 +39,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -47,7 +50,10 @@ import com.iji.app.ui.components.IjiTopBar
 import com.iji.app.ui.components.ijiIconFocusRing
 import com.iji.app.ui.components.ijiPrimaryButtonColors
 import com.iji.app.ui.components.ijiTopBarContentPadding
+import com.iji.app.ui.components.ijiPageBottomPadding
 import com.iji.app.ui.components.ijiTopBarRecordHeight
+import com.iji.app.ui.components.glassBackdropRecord
+import com.iji.app.ui.components.rememberGlassBackdrop
 import com.iji.app.ui.components.topbar.LiquidTopBarButton
 import com.iji.app.ui.components.topbar.LiquidTopBarButtonSize
 import com.iji.app.ui.components.topbar.topBarContentInset
@@ -81,10 +87,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.gestures.AnchoredDraggableDefaults
+import androidx.compose.foundation.gestures.AnchoredDraggableState
+import androidx.compose.foundation.gestures.DraggableAnchors
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.anchoredDraggable
+import androidx.compose.foundation.gestures.animateTo
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -95,15 +108,15 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
-import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import kotlin.math.abs
 import androidx.compose.ui.text.style.TextAlign
@@ -119,11 +132,14 @@ import com.iji.app.DaySummary
 import com.iji.app.MainViewModel
 import com.iji.app.data.model.BudgetAlertLevel
 import com.iji.app.data.model.BudgetProgress
+import com.iji.app.data.model.MonthStart
 import com.iji.app.data.model.Transaction
 import com.iji.app.data.model.netCents
 import com.iji.app.data.model.TransactionType
 import com.iji.app.data.repository.CategoryCatalog
 import com.iji.app.ui.components.formatMoney
+import com.iji.app.ui.components.formatSignedMoney
+import com.iji.app.ui.assets.isBorrowOrder
 import com.iji.app.ui.budget.BudgetProgressBar
 import com.iji.app.ui.budget.NearLimitColor
 import com.iji.app.ui.components.TransactionRow
@@ -133,8 +149,8 @@ import com.iji.app.ui.theme.ExpenseAmount
 import com.iji.app.ui.theme.MiuixPrimary
 import com.iji.app.ui.theme.minTouchTarget
 import com.iji.app.ui.theme.AppleRed
+import com.iji.app.ui.theme.SummaryCardBlueSoft
 import com.iji.app.ui.theme.ApplePurple
-import com.iji.app.ui.theme.AppleTertiaryBackground
 import com.iji.app.ui.theme.TextSecondary
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -150,14 +166,13 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.icon.extended.ChevronBackward
 import top.yukonga.miuix.kmp.icon.extended.ChevronForward
 import top.yukonga.miuix.kmp.icon.extended.Close
 import top.yukonga.miuix.kmp.icon.extended.Contacts
-import top.yukonga.miuix.kmp.icon.extended.ExpandLess
-import top.yukonga.miuix.kmp.icon.extended.ExpandMore
 import top.yukonga.miuix.kmp.icon.extended.ListView
 import top.yukonga.miuix.kmp.icon.extended.Backup
 import top.yukonga.miuix.kmp.icon.extended.Reset
@@ -182,6 +197,8 @@ fun HomeScreen(
     onNavigateBillDetail: (Long) -> Unit = {},
     /** 侧滑「编辑」：同样进详情页，但直接展开编辑面板 */
     onEditBillDetail: (Long) -> Unit = {},
+    /** 月份行右侧「报销」入口：进应收 / 垫付核销页（胶囊上的数字 = 全局待核销笔数） */
+    onNavigateReimburse: () -> Unit = {},
     app: MainViewModel = sharedMainViewModel(),
     viewModel: HomeViewModel = viewModel(
         factory = object : ViewModelProvider.Factory {
@@ -200,6 +217,9 @@ fun HomeScreen(
     val monthBudgetProgress by viewModel.monthBudgetProgress.collectAsStateWithLifecycle()
     val month by viewModel.selectedMonth.collectAsStateWithLifecycle()
     val ledger by viewModel.currentLedger.collectAsStateWithLifecycle()
+    // 月口径：从设置注入 VM（改设置返回本页即生效）；isCurrentMonth / 剩余天数同口径
+    val monthStartDay = SettingsRepository.getMonthStartDay(LocalContext.current)
+    LaunchedEffect(monthStartDay) { app.setMonthStartDay(monthStartDay) }
     // 首帧是否就绪由 monthState.loaded 判定，与列表数据同帧到达
     val ready = monthState.loaded
     // 预算值在屏幕级收集一次：汇总卡和预算弹窗共用，避免同一个 Flow 订阅两遍
@@ -241,14 +261,12 @@ fun HomeScreen(
     var refundTarget by remember { mutableStateOf<Transaction?>(null) }
     // 附件查看器：账单 + 从第几张开始看
     var viewingAttachments by remember { mutableStateOf<Pair<Transaction, Int>?>(null) }
-    // 报销列筛选：仅看标记报销的账单（列表内容的一部分，随 Navigation 状态保存）
-    var reimburseOnly by rememberSaveable { mutableStateOf(false) }
     // 多选模式（模态批量会话：切 tab 回来刻意不恢复，避免拿着过期选中集误批量操作）
     var multiSelectMode by remember { mutableStateOf(false) }
     val selectedIds = remember { mutableStateListOf<Long>() }
-    // 批量操作的二次确认 / 分类选择
+    // 批量删除 / 批量导出的二次确认
     var bulkDeleteConfirm by remember { mutableStateOf(false) }
-    var bulkCategoryDialog by remember { mutableStateOf(false) }
+    var bulkExportConfirm by remember { mutableStateOf(false) }
     // 滑动刷选：行边界（窗口坐标）+ 列表坐标；只在多选模式下行才写入，避免平时给滚动加开销
     val rowBounds = remember { mutableMapOf<Long, Rect>() }
     var listCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
@@ -263,11 +281,17 @@ fun HomeScreen(
     }
     // 当前滑出操作区的账单卡片（点击账单以外区域时回弹复位）；随页面状态保存，切 tab 回来不收起
     var openedCardId by rememberSaveable { mutableStateOf<Long?>(null) }
-    // 点击「编辑/复制/删除」胶囊按钮时置位，阻止容器级 detectTapGestures 把已开卡片回弹关闭
+    // 点击「编辑/删除」胶囊按钮时置位，阻止容器级 detectTapGestures 把已开卡片回弹关闭
     val suppressCardClose = remember { mutableStateOf(false) }
 
     // 列表底表用**全量**账单：范围切「全部时间」时按天分组要跨月
     val allTx by viewModel.transactions.collectAsStateWithLifecycle()
+
+    // 报销入口角标：全局待核销（待处理 / 待确认）笔数，跨月合计——核销是跨月的事，
+    // 与报销核销页的「待收回」同口径；借入 / 借出行归借贷页，不计入；为 0 时胶囊只显示「报销」二字
+    val reimbursePendingCount = remember(allTx) {
+        allTx.count { it.reimburseState.isOpen && !it.isBorrowOrder }
+    }
 
     /**
      * 列表数据源（两层缓存）：
@@ -288,15 +312,15 @@ fun HomeScreen(
                             expenseCents = txs
                                 .filter { it.type == TransactionType.EXPENSE && !it.excludeFromStats }
                                 .sumOf { it.netCents },
-                            incomeCents = txs.filter { it.type == TransactionType.INCOME }.sumOf { it.amountCents },
+                            incomeCents = txs.filter { it.type == TransactionType.INCOME && !it.excludeFromStats }.sumOf { it.amountCents },
                         )
                     }
         }
     }
-    val filteredDays = remember(scopeDays, filter, reimburseOnly) {
+    val filteredDays = remember(scopeDays, filter) {
         scopeDays.mapNotNull { day ->
             val matched = day.transactions.filter { tx ->
-                tx.matchesFilter(filter) && (!reimburseOnly || tx.reimburse)
+                tx.matchesFilter(filter)
             }
             if (matched.isEmpty()) {
                 null
@@ -307,7 +331,7 @@ fun HomeScreen(
                     expenseCents = matched
                         .filter { it.type == TransactionType.EXPENSE && !it.excludeFromStats }
                         .sumOf { it.netCents },
-                    incomeCents = matched.filter { it.type == TransactionType.INCOME }.sumOf { it.amountCents },
+                    incomeCents = matched.filter { it.type == TransactionType.INCOME && !it.excludeFromStats }.sumOf { it.amountCents },
                 )
             }
         }
@@ -315,8 +339,8 @@ fun HomeScreen(
 
     // ── 概览派生数据（预算行）──
     // 卡片的预算数值（剩余 / 进度）始终基于「当前周期」，因此日均预算 / 今日剩余
-    // 只在浏览当前月时展示，翻历史月份不给错位数据。
-    val isCurrentMonth = month == java.time.YearMonth.now()
+    // 只在浏览当前月时展示，翻历史月份不给错位数据。当前月 = 当前口径月的锚。
+    val isCurrentMonth = month == MonthStart.anchorOf(LocalDate.now(), monthStartDay)
     // 日均预算 = **剩余预算 ÷ 剩余天数**（动态日均）：花得多，后面每天能用的就变少。
     // 剩余预算与卡片「预算剩余」同一数据源（含结转，超支为负）；剩余天数**含今天**——
     // 「今日剩余 = 日均 − 今日支出」里的今天也在日均口径里，两边才闭合。
@@ -324,7 +348,8 @@ fun HomeScreen(
     val dailyBudgetCents = if (isCurrentMonth) {
         val remainingCents = monthBudgetProgress?.remainingCents
             ?: (currentBudget - budgetExpenseCents).takeIf { currentBudget > 0L }
-        val remainingDays = month.lengthOfMonth() - LocalDate.now().dayOfMonth + 1
+        val monthEnd = MonthStart.endOf(month, monthStartDay)
+        val remainingDays = (monthEnd.toEpochDay() - LocalDate.now().toEpochDay() + 1).toInt()
         if (remainingCents != null && remainingCents > 0L && remainingDays > 0) {
             remainingCents / remainingDays
         } else {
@@ -349,7 +374,6 @@ fun HomeScreen(
     val selectedTxs by remember { derivedStateOf { allTx.filter { it.id in selectedIds } } }
     val selectedExpenseCents = selectedTxs.filter { it.type == TransactionType.EXPENSE }.sumOf { it.netCents }
     val selectedIncomeCents = selectedTxs.filter { it.type == TransactionType.INCOME }.sumOf { it.amountCents }
-    val selectedTypes = selectedTxs.map { it.type }.toSet()
     // 全选只作用于当前可见列表
     val visibleIds = remember(filteredDays) { filteredDays.flatMap { day -> day.transactions.map { it.id } } }
     val allVisibleSelected = visibleIds.isNotEmpty() && visibleIds.all { it in selectedIds }
@@ -364,7 +388,17 @@ fun HomeScreen(
         if (!selectedIds.remove(id)) selectedIds.add(id)
     }
 
-    // 返回键：多选状态下只退出多选（与「完成」同一入口：清空已选 → 收起操作栏 →
+    // 多选栏的玻璃采样层：只录列表内容列（栏是列表的兄弟节点，不在录制树内 → 无自引用
+    // SIGSEGV 风险，见 LiquidGlassDropdownOverlayHost 注释）。降级（无 RenderEffect /
+    // 降低动态效果）时 backdrop 为 null，栏退实色面。采样节点只在多选态挂载，普通态零开销。
+    val multiSelectGlass = rememberGlassBackdrop()
+    // 选中高亮 / 筛选与月份切换不产生滚动事件，采样层不会自动重录 → 内容变了要强制补录，
+    // 否则玻璃折射的还是旧画面（行高亮、换月后的账单都定格在旧帧）
+    LaunchedEffect(selectedIds.size, month, filter) {
+        if (multiSelectMode) multiSelectGlass.forceRecord()
+    }
+
+    // 返回键：多选状态下只退出多选（唯一入口：清空已选 → 收起操作栏 →
     // 行高亮消失 → 内容留白恢复 96dp），不离开首页、不退出应用。
     // 弹层打开时本回调自动让位给弹层（优先级见 MultiSelectBackHandler 注释）；
     // 普通状态下不注册回调，退出逻辑（NavHost 出栈 / 系统退出）保持原样。
@@ -372,6 +406,17 @@ fun HomeScreen(
 
     // ── 固定顶栏：浮在列表之上，滚动时不动（内容从横栏下方开始滚过去）──
     val listState = rememberLazyListState()
+    // 滚动即收起：列表一开始滚动（手指拖动或惯性），左滑打开的账单卡就平滑回弹——
+    // 否则操作区跟着列表滚走、滚回来还开着，竖向滑动时看起来像「账单不回弹」。
+    // openCardId 置 null 后由卡片的两锚点状态机从当前偏移平滑归位
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.isScrollInProgress }
+            .collect { scrolling ->
+                if (scrolling && openedCardId != null) {
+                    openedCardId = null
+                }
+            }
+    }
     val topBarSurface = MaterialTheme.colorScheme.background
     val topBarBackdrop = rememberLayerBackdrop { drawRect(topBarSurface); drawContent() }
     // 顶栏采样层节流：滚动中隔帧重录 + 停帧补录（BackdropRecordGate）。滚动帧整屏
@@ -395,14 +440,14 @@ fun HomeScreen(
     // 用 saveable 保存，tab 切走再回来不丢分页深度。
     var visibleDays by rememberSaveable { mutableStateOf(DAYS_PER_PAGE) }
 
-    // 列表内容标识：month / ledger / 筛选 / 报销任一变化 = 展示的是新一批数据，
+    // 列表内容标识：month / ledger / 筛选任一变化 = 展示的是新一批数据，
     // 查看位置回顶、顶栏展开复位、分页收回首页天数。
     //
     // ⚠️ 这是「切 tab 回来就置顶」bug 的根修点：LaunchedEffect 在**每次进入组合**时都会执行
     // （键没变也拦不住），而 tab 切走再回来是全新组合——无条件 scrollToItem(0) 会把
     // 刚恢复的滚动位置打到顶部。所以复位只认「内容标识真的变了」：标识与滚动位置、
     // 分页深度一样走 Navigation 状态保存，切页往返、进程重建后两边对得上，不会误触发。
-    val contentKey = "$month|$ledger|$filter|$reimburseOnly"
+    val contentKey = "$month|$ledger|$filter"
     var consumedContentKey by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(contentKey) {
         if (contentKey != consumedContentKey) {
@@ -446,6 +491,8 @@ fun HomeScreen(
             .topBarContentInset(scrollBehavior)
             .nestedScroll(scrollBehavior.nestedScrollConnection)
             .then(if (listScrolled) Modifier.layerBackdrop(topBarBackdrop, recordKey = Unit, mustRecord = topBarMustRecord, recordHeight = ijiTopBarRecordHeight()) else Modifier)
+            // 多选栏玻璃的录制节点：只在多选态挂载；与顶栏采样层各自独立闸门，互不影响
+            .then(if (multiSelectMode) Modifier.glassBackdropRecord(multiSelectGlass) else Modifier)
             .onGloballyPositioned { listCoordinates = it }
             // 多选模式下的长按刷选（单击仍由卡片自己的手势切换选中）
             .pointerInput(Unit) {
@@ -465,7 +512,7 @@ fun HomeScreen(
                 )
             }
             // 点击账单以外（未被消费的空白区域）时，滑出的操作区回弹复位；
-            // 但点中「编辑/复制/删除」按钮时 suppressCardClose 已置位，需跳过以免误关
+            // 但点中「编辑/删除」按钮时 suppressCardClose 已置位，需跳过以免误关
             .pointerInput(Unit) {
                 detectTapGestures(
                     onPress = { suppressCardClose.value = false },
@@ -481,7 +528,7 @@ fun HomeScreen(
         // 多选时底部多出一条操作栏，留白跟着加大，避免最后几行被压住
         contentPadding = PaddingValues(
             top = ijiTopBarContentPadding(),
-            bottom = if (multiSelectMode) 208.dp else 96.dp,
+            bottom = ijiPageBottomPadding(if (multiSelectMode) 208.dp else 96.dp),
         ),
     ) {
         // 搜索框常驻挂载（不可见时高度为 0）：挂载/卸载由 if 控制的话，收起瞬间 item
@@ -519,15 +566,17 @@ fun HomeScreen(
         item(key = "month") {
             MonthSelector(
                 month = month,
+                monthStartDay = monthStartDay,
                 onPrev = { viewModel.prevMonth() },
                 onNext = { viewModel.nextMonth() },
                 // 范围切到「全部时间」后月份不参与过滤：翻月箭头置灰，避免点了没反应
                 monthRelevant = filter.scope == SearchScope.MONTH,
-                // 「报销列」并入月份行右侧：原来单独占一行，纵向空间太浪费
+                // 「报销」入口挂月份行右侧：数字 = 全局待核销笔数，点按直达核销页。
+                // 不再承担列表筛选——核销跨月进行，不该被月份框住，统一到管理页处理
                 trailing = {
                     ReimburseChip(
-                        active = reimburseOnly,
-                        onClick = { reimburseOnly = !reimburseOnly },
+                        pendingCount = reimbursePendingCount,
+                        onClick = onNavigateReimburse,
                     )
                 },
             )
@@ -579,21 +628,16 @@ fun HomeScreen(
         } else if (txError == null && filteredDays.isEmpty()) {
             item(key = "empty") {
                 BillsEmptyState(
-                    // 「报销列」也是过滤条件：否则清空列表却说「本月还没有账单」
                     kind = when {
-                        filter.isActive || reimburseOnly -> EmptyKind.FILTERED
+                        filter.isActive -> EmptyKind.FILTERED
                         allTx.isEmpty() -> EmptyKind.NO_BILL_AT_ALL
                         else -> EmptyKind.NO_BILL_THIS_MONTH
                     },
-                    filterSummary = listOfNotNull(
-                        filter.summary().takeIf { it.isNotBlank() },
-                        "报销列".takeIf { reimburseOnly },
-                    ).joinToString(" · "),
+                    filterSummary = filter.summary(),
                     // 「清除筛选」要把快捷开关也复位，否则点了还是空
                     onClearFilter = {
                         queryText = ""
                         filter = SearchFilter()
-                        reimburseOnly = false
                     },
                     onPrevMonth = { viewModel.prevMonth() },
                 )
@@ -658,7 +702,13 @@ fun HomeScreen(
                                 multiSelectMode = multiSelectMode,
                                 openCardId = openedCardId,
                                 onOpenChange = { open ->
-                                    openedCardId = if (open) tx.id else null
+                                    if (open) {
+                                        openedCardId = tx.id
+                                    } else if (openedCardId == tx.id) {
+                                        // 只允许当前打开的卡关闭自己；上一张卡的自动收起
+                                        // 不能清掉新一张卡刚写入的打开态
+                                        openedCardId = null
+                                    }
                                 },
                                 onClick = {
                                     if (multiSelectMode) {
@@ -691,17 +741,6 @@ fun HomeScreen(
                                     null
                                 },
                                 suppressCardClose = suppressCardClose,
-                                onCopy = {
-                                    viewModel.addTransaction(
-                                        type = tx.type,
-                                        categoryId = tx.categoryId,
-                                        amountCents = tx.amountCents,
-                                        note = tx.note,
-                                        account = tx.account,
-                                        tags = tx.tags,
-                                        date = tx.date,
-                                    )
-                                },
                             )
                         }
                     }
@@ -748,6 +787,10 @@ fun HomeScreen(
                         backdrop = topBarBackdrop,
                         backdropAlpha = backdropAlpha,
                         shadowAlpha = shadowAlpha,
+                        // 玻璃一镜到底的另一半：图标随 fraction 漂移淡出的同时，圆钮玻璃
+                        // 与阴影按面板容器 alpha 的饱和节奏让位给面板玻璃（收起反向回补），
+                        // 不再出现面板长出时玻璃底纹丝不动、两块玻璃硬叠的突兀感
+                        menuFraction = { ledgerMenuFraction.value },
                         iconModifier = Modifier.graphicsLayer {
                             // 一镜到底（NexioSchedule）：面板从本钮长出，图标随 fraction 向面板
                             // 内部（右下）漂移并提前淡完（k=2.5）；收起以更小系数更早浮现（k=1.7）
@@ -759,8 +802,8 @@ fun HomeScreen(
                         },
                         modifier = Modifier.onGloballyPositioned { ledgerMenuAnchor.value = it.boundsInWindow() },
                     )
-                    // 返回本月：翻月后才出现（本月不占位），与账本管理同款玻璃圆钮
-                    if (month != java.time.YearMonth.now()) {
+                    // 返回本月：翻离当前口径月才出现（本月不占位），与账本管理同款玻璃圆钮
+                    if (month != MonthStart.anchorOf(LocalDate.now(), monthStartDay)) {
                         LiquidTopBarButton(
                             icon = MiuixIcons.Reset,
                             contentDescription = "返回本月",
@@ -853,7 +896,14 @@ fun HomeScreen(
 
         // 多选操作栏：与列表同级（根 Box 内）固定贴底，让出悬浮 tab 栏的高度 —— 既不随列表滚动，
         // 也不会和底部导航叠在一起（旧实现放在根 Box 之外，会把内容区挤成空白）。
-        if (multiSelectMode) {
+        // 玻璃采样节点跟着 multiSelectMode 挂卸，与这里的可见窗口同进退：退场动画期间
+        // 采样已停，玻璃折射定格在最后一帧，200ms 淡出里肉眼无感。
+        AnimatedVisibility(
+            visible = multiSelectMode,
+            enter = slideInVertically(spring(dampingRatio = 0.8f, stiffness = 480f)) { it } + fadeIn(spring(dampingRatio = 0.8f)),
+            exit = slideOutVertically(spring(dampingRatio = 0.8f, stiffness = 480f)) { it } + fadeOut(spring(dampingRatio = 0.8f)),
+            modifier = Modifier.align(Alignment.BottomCenter),
+        ) {
             BillMultiSelectBar(
                 selectedCount = selectedIds.size,
                 expenseCents = selectedExpenseCents,
@@ -868,30 +918,14 @@ fun HomeScreen(
                         selectedIds.addAll(visibleIds)
                     }
                 },
-                onClearSelection = { selectedIds.clear() },
-                onExit = { exitMultiSelect() },
                 onDelete = { bulkDeleteConfirm = true },
-                onCategory = {
-                    // 混选时支出/收入分类不通用，先提示，避免"只改了一半"
-                    if (selectedTypes.size > 1) {
-                        snackbar.show("批量改分类仅支持同一类型，请先取消另一种类型的账单")
-                    } else {
-                        bulkCategoryDialog = true
-                    }
-                },
-                onExport = {
-                    val rows = selectedTxs.sortedBy { it.date }
-                    val name = "iji_bills_${DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss").format(LocalDateTime.now())}.csv"
-                    val uri = saveToDownloads(context, name, "text/csv", viewModel.toCsv(rows))
-                    if (uri == null) snackbar.show("导出失败")
-                },
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(
-                        start = LocalDimens.current.screenPadding,
-                        end = LocalDimens.current.screenPadding,
-                        bottom = 76.dp,
-                    ),
+                onExport = { bulkExportConfirm = true },
+                backdrop = multiSelectGlass.backdrop,
+                modifier = Modifier.padding(
+                    start = LocalDimens.current.screenPadding,
+                    end = LocalDimens.current.screenPadding,
+                    bottom = ijiPageBottomPadding(76.dp),
+                ),
             )
         }
     }
@@ -929,18 +963,22 @@ fun HomeScreen(
         )
     }
 
-    // 批量改分类
-    BulkCategoryDialog(
-        show = bulkCategoryDialog,
-        count = selectedIds.size,
-        type = selectedTypes.firstOrNull() ?: TransactionType.EXPENSE,
-        currentCategoryIds = selectedTxs.map { it.categoryId }.toSet(),
-        onDismiss = { bulkCategoryDialog = false },
-        onPick = { categoryId ->
-            bulkCategoryDialog = false
-            viewModel.updateBillsCategory(selectedIds.toList(), categoryId) { updated ->
-                exitMultiSelect()
-                if (updated < 0) snackbar.show("批量改分类失败")
+    // 批量导出：二次确认（写明笔数与去向），确认后才落盘
+    IjiDialog(
+        show = bulkExportConfirm,
+        onDismissRequest = { bulkExportConfirm = false },
+        title = "导出所选账单",
+        summary = "将 ${selectedIds.size} 笔账单导出为 CSV，保存到系统下载目录。",
+        confirmText = "导出",
+        onConfirm = {
+            bulkExportConfirm = false
+            val rows = selectedTxs.sortedBy { it.date }
+            val name = "iji_bills_${DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss").format(LocalDateTime.now())}.csv"
+            val uri = saveToDownloads(context, name, "text/csv", viewModel.toCsv(rows))
+            if (uri == null) {
+                snackbar.show("导出失败")
+            } else {
+                snackbar.show("已导出 ${rows.size} 笔账单，保存在下载/${name}")
             }
         },
     )
@@ -1251,7 +1289,7 @@ private fun BillsEmptyState(
         Text(
             title,
             style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Medium,
             color = MaterialTheme.colorScheme.onSurface,
         )
         Spacer(Modifier.height(4.dp))
@@ -1284,7 +1322,7 @@ private fun BillsEmptyState(
                         Text(
                             "清除筛选",
                             color = Color.White,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Medium,
                         )
                     }
                 }
@@ -1334,19 +1372,22 @@ private fun SkeletonBar(width: androidx.compose.ui.unit.Dp, height: androidx.com
         Modifier
             .size(width = width, height = height)
             .clip(if (circle) CircleShape else RoundedCornerShape(Radius.sm))
-            .background(AppleTertiaryBackground),
+            // 与「报销」胶囊同口径：底色随主题走，暗色下不再闪出写死的近白亮块
+            .background(MaterialTheme.colorScheme.surfaceVariant),
     )
 }
 
 /**
- * 月份选择：`2026年10月 < >` + 右侧挂件（首页是「报销列」）。
+ * 月份选择：`2026年10月 < >` + 右侧挂件（首页是「报销」入口）。
  *
- * 整行字重统一为 Medium（原来月份是默认字重、报销列按选中态在 Normal/SemiBold 之间跳，
+ * 整行字重统一为 Medium（原来月份是默认字重、挂件按选中态在 Normal/SemiBold 之间跳，
  * 看着粗细不一）；上下内边距压到 6/2dp，行高整体收紧。
  */
 @Composable
 private fun MonthSelector(
     month: java.time.YearMonth,
+    /** 月开始日：>1 时锚月是口径月，标题显示账期区间（如 11/6 - 12/5）而非「11月」 */
+    monthStartDay: Int = MonthStart.DEFAULT,
     onPrev: () -> Unit,
     onNext: () -> Unit,
     /** 月份是否参与过滤；false 时翻月无效，箭头一并淡出 */
@@ -1354,6 +1395,18 @@ private fun MonthSelector(
     trailing: @Composable (() -> Unit)? = null,
 ) {
     val arrowTint = TextSecondary.copy(alpha = if (monthRelevant) 1f else 0.3f)
+    val label = if (monthStartDay == MonthStart.DEFAULT) {
+        "${month.year}年${month.monthValue}月"
+    } else {
+        val range = MonthStart.range(month, monthStartDay)
+        val s = range.start
+        val e = range.endInclusive
+        if (s.year == e.year) {
+            "${s.year}/${s.monthValue}/${s.dayOfMonth} - ${e.monthValue}/${e.dayOfMonth}"
+        } else {
+            "${s.year}/${s.monthValue}/${s.dayOfMonth} - ${e.year}/${e.monthValue}/${e.dayOfMonth}"
+        }
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1361,7 +1414,7 @@ private fun MonthSelector(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            "${month.year}年${month.monthValue}月",
+            label,
             style = MaterialTheme.typography.bodyLarge,
             fontWeight = FontWeight.Medium,
             color = if (monthRelevant) MaterialTheme.colorScheme.onSurface else TextSecondary,
@@ -1386,35 +1439,62 @@ private fun MonthSelector(
     }
 }
 
-/** 月份行右侧的「报销列」筛选胶囊：字重与月份行统一，只靠底色/字色表达选中 */
+/**
+ * 月份行右侧的「报销」入口胶囊：数字 = 全局待核销（待处理 / 待确认）笔数，
+ * 点按直达应收 / 垫付页。它是导航入口不是筛选开关，因此没有选中态；
+ * 有待核销时字染主色（识别优于回忆：不点进去也知道欠着几笔）。
+ *
+ * 视觉胶囊与热区分离：热区保持 44dp 下限（无障碍），胶囊本体只留一行文字的高度；
+ * 底色走 surfaceVariant（暗色取 0xFF2C2C2E），不用写死的近白 AppleTertiaryBackground，
+ * 否则暗色下胶囊就是一块刺眼的亮底。
+ */
 @Composable
 private fun ReimburseChip(
-    active: Boolean,
+    pendingCount: Int,
     onClick: () -> Unit,
 ) {
     val shape = RoundedCornerShape(Radius.xl)
     Box(
         modifier = Modifier
-            // 视觉高度不变，热区补到 44dp
+            // 热区保持 44dp；外层 clip 让点击水波纹呈胶囊形，不越过月份行
             .heightIn(min = 44.dp)
             .clip(shape)
-            .background(if (active) MiuixPrimary.copy(alpha = 0.14f) else AppleTertiaryBackground)
-            // 状态不只靠颜色：启用时加描边 + 勾号，色盲/深色下也能区分
-            .then(if (active) Modifier.border(1.dp, MiuixPrimary.copy(alpha = 0.4f), shape) else Modifier)
             .clickable(onClick = onClick)
-            .semantics { selected = active }
-            .padding(horizontal = 12.dp),
+            // 热区与视觉本体之间的透明间隔：只放大点击区，不放大胶囊
+            .padding(horizontal = 10.dp, vertical = 8.dp)
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .padding(horizontal = 10.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            if (active) "✓ 报销列" else "报销列",
-            style = MaterialTheme.typography.bodySmall,
-            color = if (active) MiuixPrimary else TextSecondary,
-            fontWeight = FontWeight.Medium,
-        )
+        // Box 的子元素是叠放的，文字和数字必须进 Row 才并排
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "报销",
+                style = MaterialTheme.typography.bodySmall,
+                color = if (pendingCount > 0) MaterialTheme.colorScheme.primary else TextSecondary,
+                fontWeight = FontWeight.Medium,
+            )
+            if (pendingCount > 0) {
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    "$pendingCount",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+        }
     }
 }
 
+/**
+ * 首页概览卡。
+ *
+ * 排版：「本月收支」小标压顶，下面三栏——支出 / 收入 / 预算（右栏贴边）；
+ * 收入带 + 号单独成栏，预算未配置时右栏回落「未配置预算」、中部给引导文案；
+ * 底行日均 / 今日剩余仅在浏览当前月且有预算时出现。
+ */
 @Composable
 private fun SummaryCard4(
     expenseCents: Long,
@@ -1439,8 +1519,23 @@ private fun SummaryCard4(
         ?: if (budgetCents > 0L) ((budgetExpenseCents * 100) / budgetCents).toInt() else 0
     val overBudget = bp?.let { it.percent >= 100 }
         ?: (budgetCents > 0L && budgetExpenseCents > budgetCents)
+    // 没有真实预算（bp 存在但额度为 0 且未手填）时右栏回落「未配置预算」、中部给引导文案，
+    // 不渲染「预算剩余 0.00」这种无意义数值
+    val hasBudget = (bp != null && bp.amountCents > 0L) || budgetCents > 0L
+    val budgetLabel = when {
+        !hasBudget || remainingBudget == null -> "本月预算"
+        remainingBudget < 0L -> "已超支"
+        else -> "预算剩余"
+    }
+    val budgetValue = if (!hasBudget || remainingBudget == null) {
+        null
+    } else {
+        formatMoney(kotlin.math.abs(remainingBudget))
+    }
 
-    val cardColor = if (overBudget) AppleRed else MiuixPrimary
+    // 大面积卡底走降饱和的 SummaryCardBlueSoft（用户反馈 MiuixPrimary 太艳）；
+    // 超支警示仍用 AppleRed，保持警示强度
+    val cardColor = if (overBudget) AppleRed else SummaryCardBlueSoft
     val onCardLabel = Color.White.copy(alpha = 0.72f)
     val onCardValue = Color.White
     val progressFill = if (bp?.level == BudgetAlertLevel.NEAR_LIMIT && !overBudget) {
@@ -1459,41 +1554,73 @@ private fun SummaryCard4(
         val amountSize = if (LocalDensity.current.fontScale > 1.3f) 14.sp else 18.sp
 
         Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+            Text(
+                "本月收支",
+                style = MaterialTheme.typography.bodySmall,
+                color = onCardLabel,
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(Modifier.fillMaxWidth()) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        "本月收支",
+                        "支出",
                         style = MaterialTheme.typography.bodySmall,
                         color = onCardLabel,
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        "${formatMoney(expenseCents)}/${formatMoney(incomeCents)}",
+                        formatMoney(expenseCents),
                         fontSize = amountSize,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = FontWeight.Medium,
                         color = onCardValue,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                Column(horizontalAlignment = Alignment.End) {
-                    val remaining = remainingBudget
+                Column(Modifier.weight(1f)) {
                     Text(
-                        remaining?.let { if (it < 0L) "已超支" else "预算剩余" } ?: "本月预算",
+                        "收入",
                         style = MaterialTheme.typography.bodySmall,
                         color = onCardLabel,
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        if (remaining == null) "未配置预算" else formatMoney(kotlin.math.abs(remaining)),
-                        style = if (remaining == null) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (remaining == null) Color.White.copy(alpha = 0.6f) else onCardValue,
+                        // 收入固定带 + 号（含 0）：与支出栏拉开方向感；负数（冲销）由函数翻号
+                        formatSignedMoney(TransactionType.INCOME, incomeCents),
+                        fontSize = amountSize,
+                        fontWeight = FontWeight.Medium,
+                        color = onCardValue,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
+                Column(Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                    Text(
+                        budgetLabel,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = onCardLabel,
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    if (budgetValue == null) {
+                        Text(
+                            "未配置预算",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = Color.White.copy(alpha = 0.6f),
+                            maxLines = 1,
+                        )
+                    } else {
+                        Text(
+                            budgetValue,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = onCardValue,
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
-            Spacer(Modifier.height(20.dp))
+            Spacer(Modifier.height(16.dp))
             when {
                 bp != null && bp.amountCents > 0L -> {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1552,7 +1679,7 @@ private fun SummaryCard4(
                         Text(
                             formatMoney(dailyBudgetCents),
                             style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Medium,
                             color = onCardValue,
                             maxLines = 1,
                         )
@@ -1569,7 +1696,7 @@ private fun SummaryCard4(
                             Text(
                                 formatMoney(kotlin.math.abs(todayLeft)),
                                 style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.SemiBold,
+                                fontWeight = FontWeight.Medium,
                                 color = onCardValue,
                                 maxLines = 1,
                             )
@@ -1588,10 +1715,14 @@ private fun DayHeaderV2(day: DaySummary, expanded: Boolean, onToggle: () -> Unit
     // 否则日头相加≠汇总卡，用户会以为账算错了
     val dayIncome = day.incomeCents
     val dayExpense = day.expenseCents
-    // 折叠图标按右侧文字的行高给尺寸：居中后与文字等高、落在同一条中心线上，
-    // 字体缩放时一起变大，不会出现「图标比文字高半格」。
+    // extended 的 ExpandLess/More 是四角括号字形，笔画内缩且偏细，同尺寸下显小；
     val rowStyle = MaterialTheme.typography.bodySmall
-    val iconSize = rowStyle.lineHeight.value.dp * LocalDensity.current.fontScale
+    val iconSize = rowStyle.fontSize.value.dp * LocalDensity.current.fontScale
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 90f else 0f,
+        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        label = "dayHeaderChevron",
+    )
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1637,21 +1768,26 @@ private fun DayHeaderV2(day: DaySummary, expanded: Boolean, onToggle: () -> Unit
                 Spacer(Modifier.width(4.dp))
             }
             Icon(
-                if (expanded) MiuixIcons.ExpandMore else MiuixIcons.ExpandLess,
-                contentDescription = null,
+                MiuixIcons.ChevronForward,
+                contentDescription = if (expanded) "收起当日账单" else "展开当日账单",
                 tint = TextSecondary,
-                modifier = Modifier.size(iconSize),
+                modifier = Modifier
+                    .size(iconSize)
+                    .rotate(chevronRotation),
             )
         }
     }
 }
 
+private enum class BillSwipeAnchor { Closed, Open }
+
 /**
- * 单条账单卡片：左滑露出右侧胶囊操作区（编辑 / 退款 / 复制 / 删除），点击空白自动回弹。
+ * 单条账单卡片：左滑露出右侧胶囊操作区（编辑 / 退款 / 删除），点击空白自动回弹。
  *
  * [onRefund] 为 null 时不渲染「退款」按钮（仅正向支出可标注退款），
- * 此时操作区少一个胶囊 —— [maxSwipe] 与按钮排布必须用**同一个**数量推导，否则会露不全或露出空白。
+ * 此时操作区少一个胶囊 —— 操作区宽度与按钮排布必须用**同一个**数量推导，否则会露不全或露出空白。
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TransactionCard(
     tx: Transaction,
@@ -1671,60 +1807,58 @@ private fun TransactionCard(
     onEdit: () -> Unit = onClick,
     onLongClick: () -> Unit = {},
     onDelete: () -> Unit = {},
-    onCopy: () -> Unit = {},
     onRefund: (() -> Unit)? = null,
     /** 点附件缩略图 → 打开大图查看器（参数是第几张） */
     onOpenAttachments: ((Int) -> Unit)? = null,
     suppressCardClose: MutableState<Boolean>,
 ) {
     val density = LocalDensity.current
-    // 拖拽实时偏移：awaitEachGesture 是受限挂起作用域，只能用普通 State 即时赋值跟手
-    val dragOffset = remember { mutableStateOf(0f) }
-    // 松手 / 复位时的平滑过渡用 Animatable，由外部 LaunchedEffect 驱动（受限作用域内调不了 snapTo/animateTo）
-    val animatable = remember { Animatable(0f) }
-    var animating by remember { mutableStateOf(false) }
-    // 触发平滑过渡的目标值；非 null 时下方 LaunchedEffect 接管动画，结束后回填 dragOffset
-    var settleTarget by remember { mutableStateOf<Float?>(null) }
-    // 右侧操作区胶囊：编辑 / (退款) / 复制 / 删除
+    // 右侧操作区胶囊：编辑 / (退款) / 删除
     // dp 与 px 都从同一组常量推导，避免「滑出宽度」和「按钮实际占宽」对不上
     val actionPillWidth = 56.dp
     val actionPillGap = 7.dp
-    val actionCount = if (onRefund != null) 4 else 3
+    val actionCount = if (onRefund != null) 3 else 2
     val actionWidth = with(density) { actionPillWidth.toPx() }
     val actionSpacing = with(density) { actionPillGap.toPx() }
     val maxSwipe = actionWidth * actionCount + actionSpacing * (actionCount - 1)
-    // 松手吸附 / 回弹的弹性动画：平滑过渡，不再瞬间跳变（无过冲，避免操作区被多露出）
-    val settleSpec = spring<Float>(stiffness = 380f, dampingRatio = Spring.DampingRatioNoBouncy)
-    // 手势参数（Composable 作用域读取，供 pointerInput 捕获使用）
-    val viewConfig = LocalViewConfiguration.current
-    val tapSlop = viewConfig.touchSlop
-    val longPressTimeout = viewConfig.longPressTimeoutMillis
-    val dragSlop = with(density) { 16.dp.toPx() }
-
-    // 松手 / 点击空白 / 其他卡片打开：派发 settleTarget，由这里平滑过渡到目标值
-    LaunchedEffect(settleTarget) {
-        val target = settleTarget ?: return@LaunchedEffect
-        animating = true
-        animatable.snapTo(dragOffset.value) // 从当前拖拽位置起步
-        animatable.animateTo(target, settleSpec)
-        dragOffset.value = target
-        animating = false
-        settleTarget = null
+    val settleSpec = spring<Float>(dampingRatio = 0.9f, stiffness = 260f)
+    val swipeState = remember(tx.id) {
+        AnchoredDraggableState(
+            initialValue = if (openCardId == tx.id) BillSwipeAnchor.Open else BillSwipeAnchor.Closed,
+        )
+    }
+    // 同一状态机负责方向锁、事件消费、边界和松手结算；只有 Closed / Open 两个静止锚点
+    SideEffect {
+        swipeState.updateAnchors(
+            newAnchors = DraggableAnchors {
+                BillSwipeAnchor.Closed at 0f
+                BillSwipeAnchor.Open at -maxSwipe
+            },
+            // 退款按钮增减导致宽度变化时保留当前目标，不因几何变化反向跳态
+            newTarget = swipeState.targetValue,
+        )
+    }
+    val flingBehavior = AnchoredDraggableDefaults.flingBehavior(
+        state = swipeState,
+        positionalThreshold = { distance -> distance / 3f },
+        animationSpec = settleSpec,
+    )
+    val animationScope = rememberCoroutineScope()
+    fun settleTo(target: BillSwipeAnchor) {
+        animationScope.launch { swipeState.animateTo(target, settleSpec) }
     }
 
-    // 其他卡片打开或点击空白复位时，本卡片平滑回弹归零
+    // 外部关闭（滚动、点空白、打开另一张卡）只改变目标；进行中的手势/动画由状态机
+    // 从实际偏移接续，不再维护 dragOffset、animating、settleTarget 三套并行状态
     LaunchedEffect(openCardId) {
-        if (openCardId != tx.id) {
-            if (dragOffset.value != 0f || animatable.value != 0f) {
-                settleTarget = 0f
-            }
-        } else {
-            // 本卡片应处于打开态（如滚动时 item 被回收重建）但状态已归零：
-            // 直接就位打开、不播弹簧，避免「纯竖向滑动时账单也回弹 / 打开的卡片滚走回来后变关」
-            if (dragOffset.value == 0f && animatable.value == 0f) {
-                animatable.snapTo(-maxSwipe)
-                dragOffset.value = -maxSwipe
-            }
+        val target = if (openCardId == tx.id) BillSwipeAnchor.Open else BillSwipeAnchor.Closed
+        if (swipeState.targetValue != target) {
+            swipeState.animateTo(target, settleSpec)
+        }
+    }
+    LaunchedEffect(swipeState) {
+        snapshotFlow { swipeState.targetValue }.collect { target ->
+            onOpenChange(target == BillSwipeAnchor.Open)
         }
     }
 
@@ -1739,7 +1873,7 @@ private fun TransactionCard(
             },
         ),
     ) {
-        // 背景操作区（仅右侧）：胶囊按钮 编辑 / (退款) / 复制 / 删除
+        // 背景操作区（仅右侧）：胶囊按钮 编辑 / (退款) / 删除
         Row(
             modifier = Modifier
                 .matchParentSize()
@@ -1753,8 +1887,6 @@ private fun TransactionCard(
                 ActionPill("退款", com.iji.app.ui.theme.AppleOrange, onClick = { suppressCardClose.value = true; onRefund() }, modifier = Modifier.width(actionPillWidth))
                 Spacer(Modifier.width(actionPillGap))
             }
-            ActionPill("复制", IncomeGreen, onClick = { suppressCardClose.value = true; onCopy() }, modifier = Modifier.width(actionPillWidth))
-            Spacer(Modifier.width(actionPillGap))
             // 删除是破坏性操作：用全局约定的语义红，而不是行文字同色的深灰（与普通内容难区分）
             ActionPill("删除", AppleRed, onClick = { suppressCardClose.value = true; onDelete() }, modifier = Modifier.width(actionPillWidth))
         }
@@ -1762,91 +1894,31 @@ private fun TransactionCard(
         // 前景卡片
         top.yukonga.miuix.kmp.basic.Card(
             modifier = Modifier
-                .offset { IntOffset((if (animating) animatable.value else dragOffset.value).toInt(), 0) }
-                // 单协程自实现手势（点击 / 长按 / 横向拖拽），避免与系统点击检测竞争
+                .offset { IntOffset(swipeState.requireOffset().toInt(), 0) }
+                // 标准横向手势节点负责方向锁与事件消费，纵向滚动由 LazyColumn 接管；
+                // 锚点 0 是右边界，所以关闭态右滑不位移，打开态右滑只用于收回
+                .anchoredDraggable(
+                    state = swipeState,
+                    reverseDirection = false,
+                    orientation = Orientation.Horizontal,
+                    enabled = !multiSelectMode,
+                    flingBehavior = flingBehavior,
+                )
+                // 点按/长按与横滑共用同一手势仲裁：横滑启动后 detectTapGestures 自动取消
                 .pointerInput(tx.id, multiSelectMode) {
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
-                        val downTime = android.os.SystemClock.uptimeMillis()
-                        var dragged = false
-                        var longPressed = false
-                        var totalX = 0f
-                        var totalY = 0f
-                        while (true) {
-                            val event = awaitPointerEvent()
-                            val change = event.changes.firstOrNull() ?: continue
-                            if (!dragged) {
-                                totalX += change.positionChange().x
-                                totalY += change.positionChange().y
-                                if (!multiSelectMode &&
-                                    abs(totalX) > dragSlop && abs(totalX) > abs(totalY) * 2
-                                ) {
-                                    // 水平位移占优且超阈值：启动横向拖拽，并立即应用本次位移
-                                    //（兼容事件稀疏场景：系统可能只下发一个 move，须一次到位）
-                                    dragged = true
-                                    // 中断可能正在进行的回弹动画，从当前可视位置继续跟手
-                                    settleTarget = null
-                                    animating = false
-                                    dragOffset.value = animatable.value
-                                    val dx = change.positionChange().x
-                                    dragOffset.value =
-                                        if (dragOffset.value < 0f) {
-                                            // 已滑出：跟手（右滑收回，左滑继续打开）
-                                            (dragOffset.value + dx).coerceIn(-maxSwipe, 0f)
-                                        } else {
-                                            // 未滑出：任意方向都露出右侧操作区
-                                            (dragOffset.value - abs(dx)).coerceIn(-maxSwipe, 0f)
-                                        }
-                                } else if (!multiSelectMode && abs(totalY) > dragSlop) {
-                                    // 垂直滚动占优：放弃本手势，交由列表滚动
-                                    break
+                    detectTapGestures(
+                        onLongPress = if (multiSelectMode) null else ({ onLongClick() }),
+                        onTap = {
+                            when {
+                                multiSelectMode -> onClick()
+                                swipeState.targetValue == BillSwipeAnchor.Open ||
+                                    swipeState.currentValue == BillSwipeAnchor.Open -> {
+                                    settleTo(BillSwipeAnchor.Closed)
                                 }
-                                // 长按：按住超时且未明显移动
-                                if (!longPressed && !multiSelectMode &&
-                                    android.os.SystemClock.uptimeMillis() - downTime > longPressTimeout &&
-                                    abs(totalX) < tapSlop && abs(totalY) < tapSlop
-                                ) {
-                                    longPressed = true
-                                    onLongClick()
-                                }
-                            } else {
-                                // 拖拽中若纵向明显占优（用户改为上下滑动），立即交还列表滚动，
-                                // 并瞬间归位、不播放回弹动画，避免「上下滑动时账单也回弹」
-                                if (abs(change.positionChange().y) > abs(change.positionChange().x) * 3) {
-                                    dragOffset.value = 0f
-                                    dragged = false
-                                    break
-                                }
-                                dragOffset.value =
-                                    if (dragOffset.value < 0f) {
-                                        // 已滑出：反向滑动（向右）收回；同向滑动保持全开
-                                        (dragOffset.value + change.positionChange().x).coerceIn(-maxSwipe, 0f)
-                                    } else {
-                                        // 未滑出：左滑 / 右滑都统一露出右侧操作区（方向不影响结果）
-                                        (dragOffset.value - abs(change.positionChange().x)).coerceIn(-maxSwipe, 0f)
-                                    }
+                                else -> onClick()
                             }
-                            if (change.changedToUp()) break
-                        }
-                        if (dragged) {
-                            // 松手：滑过操作区 1/3 就吸附全开（阈值低一点，轻扫即开），
-                            // 否则平滑回弹归零（派发 settleTarget 走动画）
-                            val target = if (dragOffset.value < -maxSwipe / 3) -maxSwipe else 0f
-                            settleTarget = target
-                            onOpenChange(target != 0f)
-                        } else if (!longPressed && abs(totalX) < tapSlop && abs(totalY) < tapSlop) {
-                            // 多选态：单击 = 切换选中（不再进详情）；
-                            // 普通态：已滑开则收回，否则进详情
-                            if (multiSelectMode) {
-                                onClick()
-                            } else if (dragOffset.value != 0f) {
-                                settleTarget = 0f
-                                onOpenChange(false)
-                            } else {
-                                onClick()
-                            }
-                        }
-                    }
+                        },
+                    )
                 },
             cornerRadius = if (grouped) 0.dp else 24.dp,
             colors = top.yukonga.miuix.kmp.basic.CardDefaults.defaultColors(
@@ -1928,7 +2000,7 @@ private fun ActionPill(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text, color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+        Text(text, color = Color.White, fontWeight = FontWeight.Medium, fontSize = 13.sp)
     }
 }
 

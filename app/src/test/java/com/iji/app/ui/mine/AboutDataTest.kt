@@ -106,10 +106,10 @@ class AboutDataTest {
             assertTrue("章节「${section.title}」没有正文", section.paragraphs.isNotEmpty())
             section.paragraphs.forEach { assertTrue("章节「${section.title}」有空白段落", it.isNotBlank()) }
         }
-        // 闭源这件事必须写明，不能只挂第三方许可清单
+        // 源码已公开但未声明开源许可这件事必须写明，不能只挂第三方许可清单
         assertTrue(
-            "授权条款必须声明本应用不开源",
-            appLicenseSections.any { s -> s.paragraphs.any { it.contains("不开放源代码") } },
+            "授权条款必须声明源码公开但未采用开源许可协议",
+            appLicenseSections.any { s -> s.paragraphs.any { it.contains("未声明开源许可协议") } },
         )
         assertNotNull(appLicenseSections.firstOrNull())
     }

@@ -141,7 +141,7 @@ fun AutoCategoryRulesCard() {
             Text(
                 "新增规则",
                 style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Medium,
             )
             IjiFormTextField(
                 value = keyword,
@@ -403,7 +403,7 @@ private fun RuleRow(
             Text(
                 "$priority",
                 style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Medium,
                 color = MiuixPrimary,
             )
         }

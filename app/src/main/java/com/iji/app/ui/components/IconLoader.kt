@@ -29,6 +29,7 @@ import coil3.fetch.FetchResult
 import coil3.fetch.ImageFetchResult
 import coil3.request.ImageRequest
 import coil3.request.Options
+import com.iji.app.data.repository.CategoryCatalog
 import com.iji.app.data.repository.CategoryIconStore
 
 /**
@@ -81,6 +82,16 @@ private val ACCOUNT_ALIAS = mapOf(
 /** assets 中已存在的分类/资产图标名（去重、首列后缓存，避免重复 list 与无谓 I/O） */
 private var cachedCategoryNames: Set<String>? = null
 private var cachedAccountNames: Set<String>? = null
+
+/**
+ * 公平运行内存机制 TRIM 预警时的释放入口：清 Coil 内存缓存与图标名索引。
+ * 全部可重建（下次取用即回填），只降 PSS 峰值不丢正确性。
+ */
+fun clearMemoryCaches() {
+    cachedIconLoader?.memoryCache?.clear()
+    cachedCategoryNames = null
+    cachedAccountNames = null
+}
 
 private fun categoryNameSet(context: Context): Set<String> {
     cachedCategoryNames?.let { return it }
@@ -391,3 +402,21 @@ fun categoryNotificationBitmap(
     }
     return bitmap
 }
+
+/**
+ * [categoryNotificationBitmap] 的通知用 Icon 封装（超级岛展开卡左侧图标）：按分类 id 取图标，
+ * 取不到返回 null，调用方回退应用图标。
+ */
+fun categoryNotificationIcon(context: Context, categoryId: String): android.graphics.drawable.Icon? =
+    runCatching {
+        val category = CategoryCatalog.of(categoryId)
+        android.graphics.drawable.Icon.createWithBitmap(
+            categoryNotificationBitmap(
+                context,
+                category.name,
+                category.id,
+                // Category.color 存的是 Long（0xFF…），转回 ARGB Int
+                category.color.toInt(),
+            ),
+        )
+    }.getOrNull()
