@@ -147,9 +147,10 @@ class UpdateCheckerTest {
 
     private fun feed(label: String) = UpdateChecker.Feed(label, "https://example.com/$label")
 
-    private fun available(version: String) = UpdateChecker.CheckResult.Available(
-        UpdateChecker.UpdateInfo(version, "n", "https://example.com/a.apk", "a.apk"),
-    )
+    private fun available(version: String, url: String = "https://example.com/a.apk") =
+        UpdateChecker.CheckResult.Available(
+            UpdateChecker.UpdateInfo(version, "n", url, "a.apk"),
+        )
 
     @Test
     fun merge_picksNewestVersionAcrossSources() {
@@ -166,6 +167,43 @@ class UpdateCheckerTest {
             listOf(feed("GitHub") to available("1.0.5"), feed("Gitee") to available("1.0.5")),
         )
         assertEquals("1.0.5", (merged as UpdateChecker.CheckResult.Available).info.version)
+    }
+
+    @Test
+    fun merge_sameVersionCarriesFallbackUrlFromOtherSource() {
+        // 版本并列选前者时，后者的同版本直链必须留作下载备用（换源重试的数据来源）
+        val merged = UpdateChecker.merge(
+            listOf(
+                feed("GitHub") to available("1.0.5"),
+                feed("Gitee") to available("1.0.5", "https://gitee.com/a.apk"),
+            ),
+        )
+        val info = (merged as UpdateChecker.CheckResult.Available).info
+        assertEquals("https://example.com/a.apk", info.downloadUrl)
+        assertEquals("https://gitee.com/a.apk", info.altDownloadUrl)
+    }
+
+    @Test
+    fun merge_versionMismatchDoesNotCarryFallback() {
+        // 版本不同步时另一源没有同一个包，换源会下到旧包，必须不带备用直链
+        val merged = UpdateChecker.merge(
+            listOf(
+                feed("GitHub") to available("1.0.6"),
+                feed("Gitee") to available("1.0.5", "https://gitee.com/a.apk"),
+            ),
+        )
+        assertEquals(null, (merged as UpdateChecker.CheckResult.Available).info.altDownloadUrl)
+    }
+
+    @Test
+    fun merge_singleSourceAvailableHasNoFallback() {
+        val merged = UpdateChecker.merge(
+            listOf(
+                feed("GitHub") to UpdateChecker.CheckResult.Failed("请求超时（4 秒）"),
+                feed("Gitee") to available("1.0.5", "https://gitee.com/a.apk"),
+            ),
+        )
+        assertEquals(null, (merged as UpdateChecker.CheckResult.Available).info.altDownloadUrl)
     }
 
     @Test

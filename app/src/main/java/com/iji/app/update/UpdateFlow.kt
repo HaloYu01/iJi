@@ -120,21 +120,45 @@ object UpdateFlow {
         }
     }
 
-    /** 点「立即下载」才真正开始；进度只在整数百分比变化时推状态 */
+    /**
+     * 进度锚定总量：HTTP Content-Length 优先；透明 gzip / chunked 响应拿不到它（-1），
+     * 此时退回更新源声明的 size（下载后校验同源，可信）。
+     */
+    internal fun knownTotalOf(contentLength: Long, declared: Long?): Long =
+        if (contentLength > 0) contentLength else declared?.takeIf { it > 0 } ?: -1L
+
+    /** 推送步进：有总量按百分比整数变化；总量未知按 256KB 步进，保证字节数行始终在动 */
+    internal fun progressStep(received: Long, total: Long): Long =
+        if (total > 0) received * 100 / total else received / (256 * 1024)
+
+    /** 点「立即下载」才真正开始；进度按步进变化推状态，总量未知也不会卡在 0 */
     fun download(context: Context, info: UpdateChecker.UpdateInfo) {
         job?.cancel()
         _state.value = UpdateState.Downloading(info, 0L, info.sizeBytes ?: -1L)
         job = scope.launch {
-            var lastPercent = -1
-            val result = runCatching {
-                UpdateInstaller.download(context, info) { received, total ->
-                    val percent = if (total > 0) (received * 100 / total).toInt() else -1
-                    if (percent != lastPercent) {
-                        lastPercent = percent
-                        withContext(Dispatchers.Main.immediate) {
-                            _state.value = UpdateState.Downloading(info, received, total)
-                        }
+            var lastStep = -1L
+            suspend fun fetch(url: String): File = UpdateInstaller.download(context, info, url) { received, total ->
+                val knownTotal = knownTotalOf(total, info.sizeBytes)
+                val step = progressStep(received, knownTotal)
+                if (step != lastStep) {
+                    lastStep = step
+                    withContext(Dispatchers.Main.immediate) {
+                        _state.value = UpdateState.Downloading(info, received, knownTotal)
                     }
+                }
+            }
+            val result = runCatching {
+                try {
+                    fetch(info.downloadUrl)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // 主直链失败（附件缺失、网络不通）自动换另一源同版本包重试一次；
+                    // 进度归零重走，而不是叠在旧进度上
+                    val alt = info.altDownloadUrl ?: throw e
+                    lastStep = -1
+                    _state.value = UpdateState.Downloading(info, 0L, info.sizeBytes ?: -1L)
+                    fetch(alt)
                 }
             }
             result.onSuccess { file ->

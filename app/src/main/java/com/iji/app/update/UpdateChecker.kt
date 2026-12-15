@@ -60,6 +60,8 @@ object UpdateChecker {
         val sizeBytes: Long? = null,
         /** 可选：接口声明的 SHA-256（64 位十六进制） */
         val sha256: String? = null,
+        /** 可选：另一更新源同版本安装包的直链；主直链下载失败时自动换源重试用 */
+        val altDownloadUrl: String? = null,
     ) {
         val hasApk: Boolean get() = downloadUrl.isNotBlank()
     }
@@ -93,9 +95,12 @@ object UpdateChecker {
         val available = results.mapNotNull { (_, r) -> r as? CheckResult.Available }
         if (available.isNotEmpty()) {
             // reduce 只在 next 更新时换人：版本并列保序，不因源顺序抖动
-            return available.reduce { best, next ->
-                if (isNewer(next.info.version, best.info.version)) next else best
+            val best = available.reduce { acc, next ->
+                if (isNewer(next.info.version, acc.info.version)) next else acc
             }
+            // 同版本另一源的直链留作下载备用；版本不同步时另一源没有同一个包，不设备用
+            val alt = available.firstOrNull { it !== best && it.info.version == best.info.version }
+            return best.copy(info = best.info.copy(altDownloadUrl = alt?.info?.downloadUrl))
         }
         if (results.any { it.second == CheckResult.UpToDate }) return CheckResult.UpToDate
         val reasons = results.joinToString("\n") { (feed, r) ->

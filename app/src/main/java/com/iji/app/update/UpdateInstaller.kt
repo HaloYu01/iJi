@@ -53,20 +53,21 @@ object UpdateInstaller {
     }
 
     /**
-     * 下载安装包（点「立即下载」才调用）。
+     * 下载安装包（点「立即下载」才调用）；[url] 缺省用主直链，换源重试时传备用直链。
      *
      * @return 校验通过、已落到最终路径的 apk 文件
      */
     suspend fun download(
         context: Context,
         info: UpdateChecker.UpdateInfo,
+        url: String = info.downloadUrl,
         onProgress: suspend (received: Long, total: Long) -> Unit,
     ): File = withContext(Dispatchers.IO) {
         val finalFile = apkFile(context, info.version)
         val part = partFile(finalFile)
         finalFile.parentFile?.mkdirs()
         if (part.exists()) part.delete()
-        val url = info.downloadUrl.ifBlank { throw IOException("更新源没有提供下载地址") }
+        if (url.isBlank()) throw IOException("更新源没有提供下载地址")
 
         client.newCall(Request.Builder().url(url).build()).execute().use { resp ->
             if (!resp.isSuccessful) {
